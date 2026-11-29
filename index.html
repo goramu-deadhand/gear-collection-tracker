@@ -1,0 +1,206 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>WoW Forever — BiS &amp; Group Loot Planner</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@600;700&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Top Header -->
+    <header class="top-header">
+      <div class="header-inner">
+        <div class="brand">
+          <div class="brand-crest" aria-hidden="true">⚔</div>
+          <div class="brand-text">
+            <h1>WoW Forever <span class="brand-accent">BiS Planner</span></h1>
+            <p class="brand-sub">Phase 1 Pre-Raid • All 28 Specs • Forever Enchants &amp; Group Loot Aggregator</p>
+          </div>
+        </div>
+
+        <div class="header-actions">
+          <div class="preset-wrap">
+            <label for="presetSelect" class="sr-only">Load Group Preset</label>
+            <select id="presetSelect" class="select-control select-preset" title="Load a preset party or raid roster">
+              <option value="">Load Group Preset…</option>
+            </select>
+          </div>
+          <button id="shareBtn" class="btn btn-secondary" title="Copy shareable link with your roster and swaps">
+            <span aria-hidden="true">🔗</span> Share Plan
+          </button>
+          <button id="resetBtn" class="btn btn-ghost" title="Reset roster and swaps to defaults">
+            Reset
+          </button>
+        </div>
+      </div>
+
+      <!-- Primary View Tabs -->
+      <nav class="main-nav" aria-label="Primary Views">
+        <div class="nav-inner">
+          <button class="nav-tab active" data-view="characters" id="tabCharacters">
+            <span>Character BiS Tables</span>
+            <span class="tab-badge" id="badgeCharCount">0</span>
+          </button>
+          <button class="nav-tab" data-view="master" id="tabMaster">
+            <span>Master Collection Table</span>
+            <span class="tab-badge" id="badgeMasterCount">0</span>
+            <span class="tab-badge tab-badge-warn hidden" id="badgeContestedCount">0 contested</span>
+          </button>
+          <button class="nav-tab" data-view="enchants" id="tabEnchants">
+            <span>Enchants Shopping List</span>
+            <span class="tab-badge" id="badgeEnchantCount">0</span>
+          </button>
+        </div>
+      </nav>
+    </header>
+
+    <main class="main-content">
+      <!-- Roster Configuration Panel -->
+      <section class="roster-panel" aria-label="Your Character and Group Roster">
+        <div class="roster-header">
+          <div class="roster-title-group">
+            <h2>Your Character &amp; Group Roster</h2>
+            <span class="roster-hint">Select your class/spec and add party or raid members to build synchronized BiS &amp; loot tables.</span>
+          </div>
+          <div class="roster-actions">
+            <button id="addMemberBtn" class="btn btn-primary">
+              <span>+ Add Group Member</span>
+            </button>
+          </div>
+        </div>
+
+        <div class="roster-grid" id="rosterGrid">
+          <!-- Dynamically populated by app.js -->
+        </div>
+      </section>
+
+      <!-- VIEW 1: CHARACTER BIS TABLES -->
+      <section id="viewCharacters" class="view-section">
+        <div class="toolbar">
+          <div class="char-filter-pills" id="charFilterPills">
+            <!-- Dynamically populated: All Characters + each character pill -->
+          </div>
+          <div class="toolbar-right">
+            <label class="toggle-chip">
+              <input type="checkbox" id="hideCollectedChars" />
+              <span>Hide Collected</span>
+            </label>
+            <button id="resetSwapsBtn" class="btn btn-ghost btn-sm" title="Reset all custom item & enchant swaps back to BiS">
+              Reset Swaps to BiS
+            </button>
+          </div>
+        </div>
+
+        <div id="characterTablesContainer" class="character-tables-stack">
+          <!-- Dynamically populated character BiS tables -->
+        </div>
+      </section>
+
+      <!-- VIEW 2: MASTER COLLECTION TABLE -->
+      <section id="viewMaster" class="view-section hidden">
+        <!-- Summary KPI Strip -->
+        <div class="kpi-strip" id="masterKpiStrip">
+          <!-- Populated dynamically -->
+        </div>
+
+        <!-- Master Controls -->
+        <div class="master-controls">
+          <div class="control-row">
+            <div class="search-box">
+              <span class="search-icon" aria-hidden="true">🔍</span>
+              <input
+                type="search"
+                id="masterSearch"
+                placeholder="Search item, boss, dungeon, area, profession, or enchant…"
+                autocomplete="off"
+              />
+            </div>
+
+            <div class="segmented-control" role="group" aria-label="Master Table Grouping">
+              <button class="seg-btn active" data-group-mode="flat" id="modeFlat">Master Table</button>
+              <button class="seg-btn" data-group-mode="location" id="modeLocation">Group by Location</button>
+            </div>
+
+            <select id="masterLocationFilter" class="select-control" aria-label="Filter by location">
+              <option value="all">All Locations / Sources</option>
+            </select>
+
+            <select id="masterCharFilter" class="select-control" aria-label="Filter by character">
+              <option value="all">All Characters</option>
+            </select>
+          </div>
+
+          <div class="control-row control-row-secondary">
+            <div class="source-pills" id="sourceFilterPills">
+              <!-- Populated dynamically -->
+            </div>
+            <div class="master-toggles">
+              <label class="toggle-chip">
+                <input type="checkbox" id="masterContestedOnly" />
+                <span>Contested Only (2+)</span>
+              </label>
+              <label class="toggle-chip">
+                <input type="checkbox" id="masterHideCollected" />
+                <span>Hide Collected</span>
+              </label>
+            </div>
+          </div>
+        </div>
+
+        <div id="masterTableContainer" class="master-table-container">
+          <!-- Dynamically populated master table or grouped location cards -->
+        </div>
+      </section>
+
+      <!-- VIEW 3: ENCHANTS SHOPPING LIST -->
+      <section id="viewEnchants" class="view-section hidden">
+        <div class="enchants-intro">
+          <div>
+            <h2>Group Enchants Shopping List</h2>
+            <p>Aggregated best-in-slot enchants across every character in your roster, including WoW Forever Necklace enchants and updated Chest formulas.</p>
+          </div>
+          <label class="toggle-chip">
+            <input type="checkbox" id="enchantHideCollected" />
+            <span>Hide Slots Already Collected</span>
+          </label>
+        </div>
+        <div id="enchantsTableContainer" class="table-card">
+          <!-- Dynamically populated -->
+        </div>
+      </section>
+    </main>
+
+    <footer class="app-footer">
+      <div class="footer-inner">
+        <span>WoW Forever Pre-Raid / Phase 1 BiS Planner • Includes Blackmaw Hold, Shaper's Terrace, Pix Xizzix (Tarnished Undermine Real), Tier 0.5 &amp; Forever Neck Enchants.</span>
+        <span class="footer-tip">Tip: Click any gear slot to compare Sidegrades, Pre-BiS, and Easy alternatives.</span>
+      </div>
+    </footer>
+  </div>
+
+  <!-- Slide-Over Alternatives & Enchant Drawer -->
+  <div id="drawerBackdrop" class="drawer-backdrop hidden" aria-hidden="true"></div>
+  <aside id="altDrawer" class="alt-drawer hidden" role="dialog" aria-modal="true" aria-labelledby="drawerTitle">
+    <div class="drawer-header">
+      <div>
+        <div class="drawer-eyebrow" id="drawerEyebrow">Slot Alternatives</div>
+        <h3 id="drawerTitle">Select Gear</h3>
+      </div>
+      <button id="closeDrawerBtn" class="icon-btn" aria-label="Close alternatives panel">✕</button>
+    </div>
+
+    <div class="drawer-body" id="drawerBody">
+      <!-- Dynamically populated -->
+    </div>
+  </aside>
+
+  <!-- Toast Notification -->
+  <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+
+  <script type="module" src="app.js"></script>
+</body>
+</html>
