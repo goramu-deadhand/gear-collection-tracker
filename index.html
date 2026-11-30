@@ -54,13 +54,17 @@
             <span>Enchants Shopping List</span>
             <span class="tab-badge" id="badgeEnchantCount">0</span>
           </button>
+          <button class="nav-tab" data-view="guild" id="tabGuild">
+            <span>🏰 Guild &amp; Party Builder</span>
+            <span class="tab-badge hidden" id="badgeGuildCount">0</span>
+          </button>
         </div>
       </nav>
     </header>
 
     <main class="main-content">
       <!-- Roster Configuration Panel -->
-      <section class="roster-panel" aria-label="Your Character and Group Roster">
+      <section class="roster-panel" id="rosterPanel" aria-label="Your Character and Group Roster">
         <div class="roster-header">
           <div class="roster-title-group">
             <h2>Your Character &amp; Group Roster</h2>
@@ -185,6 +189,11 @@
         <div id="enchantsTableContainer" class="table-card">
           <!-- Dynamically populated -->
         </div>
+      </section>
+
+      <!-- VIEW 4: GUILD ROSTER & FARM PARTY BUILDER -->
+      <section id="viewGuild" class="view-section hidden">
+        <!-- Dynamically populated by guild.js -->
       </section>
     </main>
 

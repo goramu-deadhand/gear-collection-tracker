@@ -1426,3 +1426,398 @@ html, body {
     padding: 9px 10px;
   }
 }
+
+/* =========================================================
+   GUILD & FARM PARTY BUILDER VIEW
+   ========================================================= */
+.guild-status-banner {
+  border-radius: var(--radius-md);
+  padding: 12px 16px;
+  margin-bottom: 16px;
+  border: 1px solid var(--border-subtle);
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.guild-status-banner strong {
+  display: block;
+  margin-bottom: 2px;
+  font-size: 13.5px;
+}
+
+.guild-status-banner code {
+  background: rgba(0, 0, 0, 0.35);
+  padding: 1px 5px;
+  border-radius: 4px;
+  font-size: 12px;
+  color: var(--gold);
+}
+
+.guild-status-banner.status-ready {
+  background: rgba(52, 211, 153, 0.08);
+  border-color: rgba(52, 211, 153, 0.32);
+}
+
+.guild-status-banner.status-nokeys {
+  background: rgba(245, 158, 11, 0.08);
+  border-color: rgba(245, 158, 11, 0.34);
+}
+
+.guild-status-banner.status-static {
+  background: rgba(77, 163, 255, 0.08);
+  border-color: rgba(77, 163, 255, 0.3);
+}
+
+.guild-sync-card,
+.guild-roster-panel {
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-lg);
+  padding: 18px 20px;
+  margin-bottom: 20px;
+  box-shadow: 0 6px 24px rgba(0, 0, 0, 0.25);
+}
+
+.guild-sync-top,
+.guild-roster-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 14px;
+  flex-wrap: wrap;
+  margin-bottom: 14px;
+}
+
+.guild-sync-top h2,
+.guild-roster-header h3 {
+  margin: 0 0 3px;
+  font-size: 16px;
+}
+
+.guild-sync-tools,
+.guild-party-quick-btns {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.guild-sync-form {
+  display: flex;
+  align-items: flex-end;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.form-field {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.form-field label {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
+.form-field-xs {
+  min-width: 96px;
+}
+
+.form-field-md {
+  min-width: 210px;
+  flex: 1;
+}
+
+.form-field-grow {
+  min-width: 230px;
+  flex: 1.4;
+}
+
+.form-field-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.btn:disabled {
+  opacity: 0.48;
+  cursor: not-allowed;
+  transform: none !important;
+}
+
+.guild-error-box {
+  margin-top: 12px;
+  padding: 10px 14px;
+  border-radius: var(--radius-sm);
+  background: rgba(248, 113, 113, 0.12);
+  border: 1px solid rgba(248, 113, 113, 0.35);
+  color: #fecaca;
+  font-size: 13px;
+}
+
+.guild-meta-bar {
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border-subtle);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  font-size: 12.5px;
+  color: var(--text-secondary);
+}
+
+.guild-meta-left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.guild-name-pill {
+  font-weight: 700;
+  color: var(--gold);
+  background: var(--gold-soft);
+  border: 1px solid var(--border-gold);
+  padding: 2px 9px;
+  border-radius: 999px;
+}
+
+.selected-party-tray {
+  background: rgba(11, 14, 20, 0.55);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-md);
+  padding: 12px 14px;
+  margin-bottom: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+
+.party-comp-summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.party-comp-label {
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--gold);
+}
+
+.guild-roster-filters {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-bottom: 14px;
+}
+
+.guild-member-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(235px, 1fr));
+  gap: 10px;
+  max-height: 440px;
+  overflow-y: auto;
+  padding-right: 4px;
+}
+
+.guild-member-card {
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-subtle);
+  border-left: 3px solid var(--class-color, var(--gold));
+  border-radius: var(--radius-md);
+  padding: 10px 11px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  cursor: pointer;
+  transition: all 0.14s ease;
+}
+
+.guild-member-card:hover {
+  border-color: var(--border-strong);
+  background: var(--bg-hover);
+}
+
+.guild-member-card.in-party {
+  border-color: var(--gold);
+  background: linear-gradient(155deg, rgba(230, 185, 92, 0.12), var(--bg-elevated) 60%);
+  box-shadow: 0 0 0 1px var(--gold-glow);
+}
+
+.guild-member-top {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.guild-member-name {
+  font-weight: 700;
+  font-size: 13px;
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.guild-level-pill {
+  font-size: 10.5px;
+  font-weight: 700;
+  color: var(--text-muted);
+  background: rgba(255, 255, 255, 0.06);
+  padding: 1px 6px;
+  border-radius: 4px;
+}
+
+.guild-member-mid {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.guild-spec-select {
+  flex: 1;
+  min-width: 0;
+  padding: 3px 6px !important;
+  font-size: 12px !important;
+}
+
+.guild-member-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 11px;
+  color: var(--text-secondary);
+}
+
+.guild-farm-section {
+  margin-top: 6px;
+}
+
+.section-mini-header {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-bottom: 10px;
+}
+
+.section-mini-header h3 {
+  margin: 0;
+  font-size: 15.5px;
+}
+
+.section-mini-header span {
+  font-size: 12.5px;
+  color: var(--text-secondary);
+}
+
+.top-spots-section {
+  margin-bottom: 16px;
+}
+
+.top-spots-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));
+  gap: 10px;
+}
+
+.spot-card {
+  text-align: left;
+  font-family: inherit;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  padding: 11px 13px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  cursor: pointer;
+  color: var(--text-primary);
+  transition: all 0.15s ease;
+}
+
+.spot-card:hover {
+  border-color: var(--border-gold);
+  background: var(--bg-elevated);
+}
+
+.spot-card.active {
+  border-color: var(--gold);
+  background: linear-gradient(155deg, rgba(230, 185, 92, 0.14), var(--bg-elevated) 65%);
+}
+
+.spot-card-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.spot-count {
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--gold);
+}
+
+.spot-name {
+  font-weight: 700;
+  font-size: 13.5px;
+}
+
+.spot-meta {
+  font-size: 11.5px;
+  color: var(--text-secondary);
+}
+
+.banner-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  flex-wrap: wrap;
+}
+
+.banner-link {
+  color: var(--gold);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.banner-link:hover {
+  filter: brightness(1.15);
+}
+
+.key-setup-form {
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid rgba(245, 158, 11, 0.25);
+  display: flex;
+  align-items: flex-end;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.key-setup-form input[type="password"] {
+  background: var(--bg-input);
+  color: var(--text-primary);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  padding: 7px 10px;
+  font-size: 13px;
+  font-family: inherit;
+  outline: none;
+}
+
+.key-setup-form input[type="password"]:focus {
+  border-color: var(--border-gold);
+  box-shadow: 0 0 0 2px rgba(230, 185, 92, 0.15);
+}

@@ -1,6 +1,6 @@
 # WoW Forever — BiS & Group Loot Planner
 
-An interactive, zero-dependency web app for building Best-in-Slot (BiS) gear tables, comparing slot alternatives, and aggregating group loot & enchant lists for **World of Warcraft: Forever** (Pre-Raid / Phase 1).
+An interactive, zero-dependency web app for building Best-in-Slot (BiS) gear tables, comparing slot alternatives, syncing an entire guild from Blizzard's Battle.net API, and assembling farming parties for **World of Warcraft: Forever** (Pre-Raid / Phase 1).
 
 ## Features
 
@@ -15,24 +15,54 @@ An interactive, zero-dependency web app for building Best-in-Slot (BiS) gear tab
 - **Master Collection Table & Enchants Shopping List**
   - Deduplicates and aggregates every needed item across your group with **Who Needs It** check-off chips, **Where to Get It** (including *Blackmaw Hold*, *Shaper's Terrace*, *Pix Xizzix* Tarnished Undermine Reals, *Tier 0.5*, classic 60 dungeons, crafting, quests, and reputations), **Dropped By**, and **Best Enchant(s)**.
   - Supports **Group by Location**, **★ My Needed Gear**, **⚡ Contested With Me**, **Contested Only**, source filters, search, sortable columns, and an aggregated **Enchants Shopping List**.
+- **Guild & Farm Party Builder**
+  - Pull your full guild roster, specializations, and equipped gear via Blizzard's Battle.net API (`profile-forever-{region}` / `dynamic-forever-{region}` with optional realm fallback) when running locally with `server.py`.
+  - Automatically checks off BiS gear each guildie already has equipped.
+  - Filter guildies by Role or Class, click to assemble a farming party, see the **Best Dungeons & Farming Spots** ranked by uncollected upgrades, view the party's live loot table, or load the party straight into the main BiS Planner.
+  - Includes a built-in **Demo Guild** and **Export / Import Guild JSON** (so a synced guild snapshot can also be loaded statically on GitHub Pages!).
 
-## Running Locally
+## Running Locally (With Guild Sync Support)
 
-No build step or Node.js required — serve the directory with any static file server (for example, Python 3):
+No build step or Node.js required — `server.py` uses Python 3's standard library only:
 
 ```bash
-python3 -m http.server 8765
+python3 server.py
 ```
 
 Then open [http://localhost:8765](http://localhost:8765) in your browser.
+
+### Enabling Live Blizzard API Guild Sync
+
+Blizzard's Battle.net API requires free OAuth 2.0 Client Credentials (`CLIENT_ID` + `CLIENT_SECRET`) — no paid plan needed:
+
+1. Sign in at [develop.battle.net/access/clients](https://develop.battle.net/access/clients) and click **Create Client** (any name works; redirect URL can be `http://localhost:8765`).
+2. Copy `.env.example` to `.env` and paste your keys:
+   ```bash
+   cp .env.example .env
+   ```
+   ```env
+   BLIZZARD_CLIENT_ID=your_client_id
+   BLIZZARD_CLIENT_SECRET=your_client_secret
+   PORT=8765
+   ```
+3. Restart `python3 server.py` and open the **🏰 Guild & Party Builder** tab!
+
+*(`.env` and `.cache/` are in `.gitignore` so your API keys and cached guild snapshots are never committed.)*
+
+### Static / GitHub Pages Mode
+
+When hosted statically (e.g., GitHub Pages), the app automatically detects that `/api/health` is unavailable and disables live Battle.net calls cleanly. You can still use the full BiS Planner, the built-in **Demo Guild**, or **Import Guild JSON** exported from a local sync.
 
 ## Project Structure
 
 ```text
 .
+├── server.py           # Zero-dependency Python 3 local server + Battle.net Forever API proxy & cache
+├── .env.example        # Template for Battle.net API credentials
 ├── index.html          # Application layout, tabs, controls, and alternatives drawer
 ├── styles.css          # Dark Azerothian gold-and-slate theme, class & item quality colors
 ├── app.js              # Roster state, BiS resolution, master collection aggregation, share links
+├── guild.js            # Guild sync UI, Demo Guild, Farm Party Builder, top dungeons & party loot table
 └── data/
     ├── classes.js      # 9 classes, 28 specs, roles, stat priorities, and group presets
     ├── enchants.js     # Best & alternative enchants (including Forever Neck enchants)

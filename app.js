@@ -10,6 +10,7 @@ import {
 import { ENCHANTS } from './data/enchants.js';
 import { ITEMS } from './data/items.js';
 import { BIS_LISTS } from './data/bisLists.js';
+import { initGuildView } from './guild.js';
 
 const STORAGE_KEY = 'wow_forever_bis_planner_v1';
 
@@ -362,9 +363,12 @@ function renderNavBadges(masterMap) {
   document.querySelectorAll('.nav-tab').forEach((btn) => {
     btn.classList.toggle('active', btn.dataset.view === state.activeView);
   });
+  const isGuildView = state.activeView === 'guild';
+  document.getElementById('rosterPanel').classList.toggle('hidden', isGuildView);
   document.getElementById('viewCharacters').classList.toggle('hidden', state.activeView !== 'characters');
   document.getElementById('viewMaster').classList.toggle('hidden', state.activeView !== 'master');
   document.getElementById('viewEnchants').classList.toggle('hidden', state.activeView !== 'enchants');
+  document.getElementById('viewGuild').classList.toggle('hidden', !isGuildView);
 }
 
 function renderRoster() {
@@ -1614,6 +1618,26 @@ function init() {
   renderPresetsSelect();
   loadInitialState();
   bindEvents();
+  initGuildView({
+    showToast,
+    onGuildBadgeUpdate: ({ memberCount, partyCount }) => {
+      const badge = document.getElementById('badgeGuildCount');
+      if (!badge) return;
+      if (memberCount > 0) {
+        badge.textContent = partyCount > 0 ? `${partyCount}/${memberCount}` : `${memberCount}`;
+        badge.classList.remove('hidden');
+      } else {
+        badge.classList.add('hidden');
+      }
+    },
+    onLoadPartyIntoPlanner: (partyMembers) => {
+      state.roster = normalizeYou(partyMembers);
+      state.selectedCharFilter = 'all';
+      state.activeView = 'characters';
+      showToast(`Loaded ${state.roster.length} guild members into BiS Planner!`);
+      renderAll();
+    }
+  });
   renderAll();
 }
 
