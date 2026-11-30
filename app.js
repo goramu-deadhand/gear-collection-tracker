@@ -411,7 +411,7 @@ function renderRoster() {
               data-action="rename-char"
               data-char-id="${char.id}"
               aria-label="Character name"
-              maxlength="24"
+              maxlength="40"
             />
             ${
               !char.isYou

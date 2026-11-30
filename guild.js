@@ -959,7 +959,7 @@ export function renderGuildView() {
     if (gState.rosterClassFilter !== 'all' && m.classId !== gState.rosterClassFilter) return false;
     if (gState.rosterInPartyOnly && !gState.partyIds.includes(m.id)) return false;
     if (rSearch) {
-      const hay = `${m.name} ${cls.name} ${spec.name} ${m.realm || ''}`.toLowerCase();
+      const hay = `${m.name} ${m.firstName || ''} ${m.surname || ''} ${cls.name} ${spec.name} ${m.realm || ''}`.toLowerCase();
       if (!hay.includes(rSearch)) return false;
     }
     return true;
@@ -1212,7 +1212,7 @@ export function renderGuildView() {
                             aria-label="Include ${esc(m.name)} in farm party"
                             tabindex="-1"
                           />
-                          <span class="guild-member-name" style="color:${cls.color}">${esc(m.name)}</span>
+                          <span class="guild-member-name" style="color:${cls.color}" title="${esc(m.name)}">${esc(m.name)}</span>
                           <span class="guild-level-pill">Lv ${m.level}</span>
                         </div>
 

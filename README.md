@@ -16,9 +16,9 @@ An interactive, zero-dependency web app for building Best-in-Slot (BiS) gear tab
   - Deduplicates and aggregates every needed item across your group with **Who Needs It** check-off chips, **Where to Get It** (including *Blackmaw Hold*, *Shaper's Terrace*, *Pix Xizzix* Tarnished Undermine Reals, *Tier 0.5*, classic 60 dungeons, crafting, quests, and reputations), **Dropped By**, and **Best Enchant(s)**.
   - Supports **Group by Location**, **★ My Needed Gear**, **⚡ Contested With Me**, **Contested Only**, source filters, search, sortable columns, and an aggregated **Enchants Shopping List**.
 - **Guild & Farm Party Builder**
-  - Pull your full guild roster, specializations, and equipped gear via Blizzard's Battle.net API (`profile-forever-{region}` / `dynamic-forever-{region}` with optional realm fallback) when running locally with `server.py`.
+  - Pull your full guild roster (including WoW Forever first + last names via `name` + `surname` / `{first}-{surname}` slugs), specializations, and equipped gear via Blizzard's Battle.net API (`profile-forever-{region}` / `dynamic-forever-{region}` with optional realm fallback) when running locally with `server.py`.
   - Automatically checks off BiS gear each guildie already has equipped.
-  - Filter guildies by Role or Class, click to assemble a farming party, see the **Best Dungeons & Farming Spots** ranked by uncollected upgrades, view the party's live loot table, or load the party straight into the main BiS Planner.
+  - Filter guildies by Role, Class, or name/surname, click to assemble a farming party, see the **Best Dungeons & Farming Spots** ranked by uncollected upgrades, view the party's live loot table, or load the party straight into the main BiS Planner.
   - Includes a built-in **Demo Guild** and **Export / Import Guild JSON** (so a synced guild snapshot can also be loaded statically on GitHub Pages!).
 
 ## Running Locally (With Guild Sync Support)
@@ -36,7 +36,7 @@ Then open [http://localhost:8765](http://localhost:8765) in your browser.
 Blizzard's Battle.net API requires free OAuth 2.0 Client Credentials (`CLIENT_ID` + `CLIENT_SECRET`) — no paid plan needed:
 
 1. Sign in at [develop.battle.net/access/clients](https://develop.battle.net/access/clients) and click **Create Client** (any name works; redirect URL can be `http://localhost:8765`).
-2. Copy `.env.example` to `.env` and paste your keys:
+2. Either click **🔑 Connect Battle.net Keys** inside the **🏰 Guild & Party Builder** banner to save them directly to `.env`, **or** copy `.env.example` to `.env` manually:
    ```bash
    cp .env.example .env
    ```
@@ -45,7 +45,7 @@ Blizzard's Battle.net API requires free OAuth 2.0 Client Credentials (`CLIENT_ID
    BLIZZARD_CLIENT_SECRET=your_client_secret
    PORT=8765
    ```
-3. Restart `python3 server.py` and open the **🏰 Guild & Party Builder** tab!
+3. If you created `.env` manually, restart `python3 server.py` and open the **🏰 Guild & Party Builder** tab!
 
 *(`.env` and `.cache/` are in `.gitignore` so your API keys and cached guild snapshots are never committed.)*
 

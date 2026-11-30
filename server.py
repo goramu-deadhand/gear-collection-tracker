@@ -228,15 +228,93 @@ def bnet_get(region: str, path: str, namespace: str, token: str, locale: str = "
         return 502, {"error": str(exc.reason), "url": url}
 
 
-def resolve_class_id(char_obj: dict) -> str:
-    pc = char_obj.get("playable_class") or char_obj.get("character_class") or {}
-    if isinstance(pc, dict):
-        if pc.get("id") in CLASS_ID_MAP:
-            return CLASS_ID_MAP[pc["id"]]
-        name = (pc.get("name") or "").strip().lower()
-        if name in CLASS_NAME_MAP:
-            return CLASS_NAME_MAP[name]
+def resolve_class_id(char_obj: dict, member_entry: dict = None) -> str:
+    for obj in (char_obj or {}, member_entry or {}):
+        if not isinstance(obj, dict):
+            continue
+        cid = obj.get("class_id")
+        if cid in CLASS_ID_MAP:
+            return CLASS_ID_MAP[cid]
+        pc = obj.get("playable_class") or obj.get("character_class") or {}
+        if isinstance(pc, dict):
+            if pc.get("id") in CLASS_ID_MAP:
+                return CLASS_ID_MAP[pc["id"]]
+            name = (pc.get("name") or "").strip().lower()
+            if name in CLASS_NAME_MAP:
+                return CLASS_NAME_MAP[name]
     return "warrior"
+
+
+def extract_member_level(char_obj: dict, member_entry: dict = None) -> int:
+    for obj in (char_obj or {}, member_entry or {}):
+        if isinstance(obj, dict) and obj.get("level") is not None:
+            try:
+                return int(obj["level"])
+            except (TypeError, ValueError):
+                pass
+    return 0
+
+
+def extract_character_names(char_obj: dict, profile_obj: dict = None):
+    """Returns (full_name, first_name, surname, slug) supporting WoW Forever first + surname."""
+    ch = char_obj or {}
+    prof = profile_obj or {}
+
+    first_name = (
+        prof.get("name")
+        or ch.get("name")
+        or "Unknown"
+    ).strip()
+
+    surname = ""
+    for src in (prof, ch):
+        for field in ("surname", "last_name", "secondary_name", "family_name"):
+            val = src.get(field)
+            if isinstance(val, str) and val.strip():
+                surname = val.strip()
+                break
+        if surname:
+            break
+
+    # Extract slug from explicit field or HATEOAS key.href
+    raw_slug = (prof.get("slug") or ch.get("slug") or "").strip().lower()
+    if not raw_slug:
+        href = ((ch.get("key") or {}).get("href") or (prof.get("key") or {}).get("href") or "").strip()
+        if href:
+            parsed_path = urllib.parse.urlparse(href).path.rstrip("/")
+            if "/character/" in parsed_path:
+                raw_slug = parsed_path.split("/")[-1].strip().lower()
+
+    # Fallback: if Forever slug is "firstname-surname" and surname field wasn't sent, recover surname from slug
+    if not surname and raw_slug:
+        first_slug = slugify(first_name)
+        prefix = f"{first_slug}-"
+        if first_slug and raw_slug.startswith(prefix) and len(raw_slug) > len(prefix):
+            slug_rest = raw_slug[len(prefix):]
+            surname = " ".join(part.capitalize() for part in slug_rest.split("-") if part)
+
+    if surname and not first_name.lower().endswith(surname.lower()):
+        full_name = f"{first_name} {surname}".strip()
+    else:
+        full_name = first_name
+
+    if not raw_slug:
+        raw_slug = f"{slugify(first_name)}-{slugify(surname)}" if surname else slugify(first_name)
+
+    return full_name, first_name, surname, raw_slug
+
+
+def extract_character_base_path(char_obj: dict, char_slug: str, used_mode: str, char_realm_slug: str) -> str:
+    """Prefers Blizzard's own HATEOAS key.href path when available, with Forever/Classic fallbacks."""
+    href = ((char_obj or {}).get("key") or {}).get("href") or ""
+    if href.startswith("http://") or href.startswith("https://"):
+        parsed_path = urllib.parse.urlparse(href).path.rstrip("/")
+        if parsed_path.startswith("/profile/wow/character/"):
+            return parsed_path
+
+    if used_mode == "forever" or not char_realm_slug:
+        return f"/profile/wow/character/{char_slug}"
+    return f"/profile/wow/character/{char_realm_slug}/{char_slug}"
 
 
 def infer_spec_id(class_id: str, profile_data: dict, spec_data: dict, equipment_list: list) -> str:
@@ -307,7 +385,7 @@ def fetch_guild_from_blizzard(region: str, guild_name: str, realm_name: str = ""
         raise ValueError("Guild name is required.")
 
     CACHE_DIR.mkdir(parents=True, exist_ok=True)
-    cache_key = f"guild_{region}_{realm_slug or 'forever'}_{guild_slug}_lv{min_level}.json"
+    cache_key = f"guild_v2_{region}_{realm_slug or 'forever'}_{guild_slug}_lv{min_level}.json"
     cache_path = CACHE_DIR / cache_key
 
     if not force_refresh and cache_path.exists():
@@ -359,16 +437,16 @@ def fetch_guild_from_blizzard(region: str, guild_name: str, realm_name: str = ""
     guild_info = roster_data.get("guild") or {}
     raw_members = roster_data.get("members") or []
 
-    # Filter by minimum level
+    # Filter by minimum level (supports both nested character.level and top-level member.level)
     filtered_members = []
     for m in raw_members:
         ch = m.get("character") or {}
-        lvl = int(ch.get("level") or 0)
+        lvl = extract_member_level(ch, m)
         if lvl >= min_level:
             filtered_members.append(m)
 
     # Cap concurrent detail fetches to stay friendly to Blizzard rate limits (max 80 members)
-    filtered_members.sort(key=lambda m: (-int((m.get("character") or {}).get("level") or 0), int(m.get("rank") or 99)))
+    filtered_members.sort(key=lambda m: (-extract_member_level(m.get("character") or {}, m), int(m.get("rank") or 99)))
     capped_members = filtered_members[:80]
 
     profile_ns = (
@@ -379,19 +457,14 @@ def fetch_guild_from_blizzard(region: str, guild_name: str, realm_name: str = ""
 
     def fetch_member_detail(member_entry):
         ch = member_entry.get("character") or {}
-        raw_name = ch.get("name") or "Unknown"
-        level = int(ch.get("level") or 60)
+        full_name, first_name, surname, char_slug = extract_character_names(ch)
+        level = extract_member_level(ch, member_entry) or 60
         rank = int(member_entry.get("rank") or 0)
-        class_id = resolve_class_id(ch)
+        class_id = resolve_class_id(ch, member_entry)
 
-        # Determine character endpoint base path
+        # Determine character endpoint base path (preferring Blizzard's key.href / full first-surname slug)
         char_realm_slug = ((ch.get("realm") or {}).get("slug") or realm_slug or "").strip().lower()
-        char_slug = slugify(raw_name)
-
-        if used_mode == "forever" or not char_realm_slug:
-            base_path = f"/profile/wow/character/{char_slug}"
-        else:
-            base_path = f"/profile/wow/character/{char_realm_slug}/{char_slug}"
+        base_path = extract_character_base_path(ch, char_slug, used_mode, char_realm_slug)
 
         prof_status, prof_data = bnet_get(region, base_path, profile_ns, token)
         spec_status, spec_data = bnet_get(region, f"{base_path}/specializations", profile_ns, token)
@@ -399,7 +472,11 @@ def fetch_guild_from_blizzard(region: str, guild_name: str, realm_name: str = ""
 
         equipped = extract_equipped_items(eq_data if eq_status == 200 else {})
         if prof_status == 200 and isinstance(prof_data, dict):
-            class_id = resolve_class_id(prof_data) or class_id
+            class_id = resolve_class_id(prof_data, member_entry) or class_id
+            full_name, first_name, surname, char_slug = extract_character_names(ch, prof_data)
+            prof_lvl = extract_member_level(prof_data)
+            if prof_lvl:
+                level = prof_lvl
         spec_id = infer_spec_id(
             class_id,
             prof_data if prof_status == 200 else {},
@@ -409,7 +486,10 @@ def fetch_guild_from_blizzard(region: str, guild_name: str, realm_name: str = ""
 
         return {
             "id": f"bnet_{region}_{char_slug}_{ch.get('id', '')}",
-            "name": raw_name,
+            "name": full_name,
+            "firstName": first_name,
+            "surname": surname,
+            "slug": char_slug,
             "realm": (ch.get("realm") or {}).get("name") or realm_name or "WoW Forever",
             "level": level,
             "rank": rank,
