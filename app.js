@@ -25,9 +25,12 @@ let state = {
   masterSourceType: 'all',
   masterLocation: 'all',
   masterChar: 'all',
+  masterMyGearOnly: false,
+  masterContestedWithMe: false,
   masterContestedOnly: false,
   masterHideCollected: false,
   masterSort: { key: 'needCount', dir: 'desc' },
+  enchantMyOnly: false,
   enchantHideCollected: false,
   drawer: null, // { charId, slotId }
   roster: []
@@ -73,6 +76,26 @@ function saveState() {
   }
 }
 
+function normalizeYou(roster) {
+  const hasYou = roster.some((m) => m.isYou);
+  let seenYou = false;
+  return roster.map((m, i) => {
+    const isYou = hasYou ? (m.isYou && !seenYou) : i === 0;
+    if (isYou) seenYou = true;
+    return createCharacter({ ...m, isYou });
+  });
+}
+
+function setYouCharacter(charId) {
+  const target = state.roster.find((c) => c.id === charId);
+  if (!target || target.isYou) return;
+  for (const c of state.roster) {
+    c.isYou = c.id === charId;
+  }
+  showToast(`${target.name} is now set as You`);
+  renderAll();
+}
+
 function loadInitialState() {
   // 1. Check URL hash (#plan=...)
   if (window.location.hash && window.location.hash.startsWith('#plan=')) {
@@ -81,9 +104,7 @@ function loadInitialState() {
       const json = decodeURIComponent(escape(atob(encoded)));
       const parsed = JSON.parse(json);
       if (Array.isArray(parsed.roster) && parsed.roster.length > 0) {
-        state.roster = parsed.roster.map((m, i) =>
-          createCharacter({ ...m, isYou: i === 0 })
-        );
+        state.roster = normalizeYou(parsed.roster);
         showToast('Loaded shared group BiS plan!');
         return;
       }
@@ -98,9 +119,7 @@ function loadInitialState() {
     if (raw) {
       const parsed = JSON.parse(raw);
       if (Array.isArray(parsed.roster) && parsed.roster.length > 0) {
-        state.roster = parsed.roster.map((m, i) =>
-          createCharacter({ ...m, isYou: i === 0 })
-        );
+        state.roster = normalizeYou(parsed.roster);
         if (parsed.activeView) state.activeView = parsed.activeView;
         if (parsed.masterGroupMode) state.masterGroupMode = parsed.masterGroupMode;
         return;
@@ -119,6 +138,7 @@ function copyShareLink() {
     name: c.name,
     classId: c.classId,
     specId: c.specId,
+    isYou: c.isYou,
     overrides: c.overrides,
     enchantOverrides: c.enchantOverrides,
     collected: c.collected
@@ -200,6 +220,20 @@ function getCharProgress(char) {
   return { done, total, pct: total ? Math.round((done / total) * 100) : 0 };
 }
 
+function getOrderedRoster() {
+  const you = [];
+  const others = [];
+  for (const c of state.roster) {
+    if (c.isYou) you.push(c);
+    else others.push(c);
+  }
+  return [...you, ...others];
+}
+
+function getYouCharacter() {
+  return state.roster.find((c) => c.isYou) || state.roster[0] || null;
+}
+
 /**
  * Aggregates every selected item across all characters in the roster.
  * Returns Map<itemId, { item, entries: [{ char, slotId, slotLabel, tier, enchant, collected }] }>
@@ -207,7 +241,7 @@ function getCharProgress(char) {
 function buildMasterCollectionMap() {
   const map = new Map();
 
-  for (const char of state.roster) {
+  for (const char of getOrderedRoster()) {
     for (const s of SLOTS) {
       const resolved = resolveCharSlot(char, s.id);
       if (!resolved || resolved.twoHanded || !resolved.item) continue;
@@ -231,7 +265,8 @@ function buildMasterCollectionMap() {
 
 function buildEnchantsAggregation() {
   const map = new Map();
-  for (const char of state.roster) {
+  for (const char of getOrderedRoster()) {
+    if (state.enchantMyOnly && !char.isYou) continue;
     for (const s of SLOTS) {
       const resolved = resolveCharSlot(char, s.id);
       if (!resolved || resolved.twoHanded || !resolved.enchant) continue;
@@ -250,7 +285,11 @@ function buildEnchantsAggregation() {
       });
     }
   }
-  return Array.from(map.values()).sort((a, b) => b.entries.length - a.entries.length || a.enchant.name.localeCompare(b.enchant.name));
+  return Array.from(map.values()).sort((a, b) => {
+    const aYou = a.entries.some((e) => e.char.isYou && !e.collected) ? 0 : 1;
+    const bYou = b.entries.some((e) => e.char.isYou && !e.collected) ? 0 : 1;
+    return aYou - bYou || b.entries.length - a.entries.length || a.enchant.name.localeCompare(b.enchant.name);
+  });
 }
 
 function parseUndermineRealsCost(item) {
@@ -353,7 +392,14 @@ function renderRoster() {
       return `
         <div class="roster-card ${char.isYou ? 'is-you' : ''}" data-char-id="${char.id}" style="--class-color: ${cls.color}">
           <div class="roster-card-top">
-            ${char.isYou ? '<span class="you-tag">YOU</span>' : ''}
+            <button
+              type="button"
+              class="you-toggle-btn ${char.isYou ? 'is-active' : ''}"
+              data-action="set-you"
+              data-char-id="${char.id}"
+              aria-pressed="${char.isYou ? 'true' : 'false'}"
+              title="${char.isYou ? 'Currently selected as You' : `Set ${esc(char.name)} as You`}"
+            >${char.isYou ? '★ YOU' : 'Set You'}</button>
             <input
               type="text"
               class="roster-name-input"
@@ -406,16 +452,18 @@ function renderCharacterTables(masterMap) {
     state.selectedCharFilter = 'all';
   }
 
+  const orderedRoster = getOrderedRoster();
+
   const pillsEl = document.getElementById('charFilterPills');
   pillsEl.innerHTML =
-    `<button class="pill-btn ${state.selectedCharFilter === 'all' ? 'active' : ''}" data-char-filter="all">All Characters (${state.roster.length})</button>` +
-    state.roster
+    `<button class="pill-btn ${state.selectedCharFilter === 'all' ? 'active' : ''}" data-char-filter="all">All Characters (${orderedRoster.length})</button>` +
+    orderedRoster
       .map((c) => {
         const { cls, spec } = getClassSpec(c.classId, c.specId);
         return `
           <button class="pill-btn ${state.selectedCharFilter === c.id ? 'active' : ''}" data-char-filter="${c.id}">
             <span class="class-dot" style="background:${cls.color}"></span>
-            <span>${esc(c.name)}${c.isYou ? ' (You)' : ''}</span>
+            <span>${c.isYou ? '★ ' : ''}${esc(c.name)}${c.isYou ? ' (You)' : ''}</span>
             <span style="color:var(--text-muted);font-weight:500;">${esc(spec.name)}</span>
           </button>
         `;
@@ -426,8 +474,8 @@ function renderCharacterTables(masterMap) {
 
   const visibleChars =
     state.selectedCharFilter === 'all'
-      ? state.roster
-      : state.roster.filter((c) => c.id === state.selectedCharFilter);
+      ? orderedRoster
+      : orderedRoster.filter((c) => c.id === state.selectedCharFilter);
 
   const container = document.getElementById('characterTablesContainer');
   container.innerHTML = visibleChars
@@ -543,7 +591,14 @@ function renderSingleCharacterCard(char, masterMap) {
       <div class="char-card-header">
         <div>
           <div class="char-card-title">
-            ${char.isYou ? '<span class="you-tag">YOU</span>' : ''}
+            <button
+              type="button"
+              class="you-toggle-btn ${char.isYou ? 'is-active' : ''}"
+              data-action="set-you"
+              data-char-id="${char.id}"
+              aria-pressed="${char.isYou ? 'true' : 'false'}"
+              title="${char.isYou ? 'Currently selected as You' : `Set ${esc(char.name)} as You`}"
+            >${char.isYou ? '★ YOU' : 'Set as You'}</button>
             <h3 style="color:${cls.color}">${esc(char.name)}</h3>
             <span class="char-spec-label">${esc(spec.name)} ${esc(cls.name)}</span>
             <span class="role-pill" style="color:${role.color}">${role.icon} ${esc(role.label)}</span>
@@ -594,12 +649,16 @@ function renderMasterView(masterMap) {
   let totalSlotsNeeded = 0;
   let totalSlotsCollected = 0;
   let contestedItems = 0;
+  let contestedWithYou = 0;
   const uniqueDungeons = new Set();
   let totalRealsNeeded = 0;
 
   for (const row of allItems) {
     const distinctCharIds = new Set(row.entries.map((e) => e.char.id));
-    if (distinctCharIds.size > 1) contestedItems++;
+    if (distinctCharIds.size > 1) {
+      contestedItems++;
+      if (row.entries.some((e) => e.char.isYou)) contestedWithYou++;
+    }
     if (row.item.sourceType === 'dungeon') uniqueDungeons.add(row.item.location);
 
     const realsCost = parseUndermineRealsCost(row.item);
@@ -616,6 +675,9 @@ function renderMasterView(masterMap) {
     ? Math.round((totalSlotsCollected / totalSlotsNeeded) * 100)
     : 0;
 
+  const youChar = getYouCharacter();
+  const youName = youChar ? youChar.name : 'You';
+
   // Render KPI strip
   document.getElementById('masterKpiStrip').innerHTML = `
     <div class="kpi-card">
@@ -626,7 +688,7 @@ function renderMasterView(masterMap) {
     <div class="kpi-card clickable" id="kpiContestedCard" title="Click to toggle Contested Only filter">
       <div class="kpi-label">Contested Drops (2+ Players)</div>
       <div class="kpi-value warn">${contestedItems}</div>
-      <div class="kpi-sub">${state.masterContestedOnly ? 'Filter active (click to clear)' : 'Click to filter contested gear'}</div>
+      <div class="kpi-sub">${contestedWithYou} contested with ${esc(youName)} • ${state.masterContestedOnly ? 'Filter active' : 'Click to filter'}</div>
     </div>
     <div class="kpi-card">
       <div class="kpi-label">Dungeons on Route</div>
@@ -686,14 +748,16 @@ function renderMasterView(masterMap) {
   const charSelect = document.getElementById('masterCharFilter');
   charSelect.innerHTML =
     `<option value="all">All Characters</option>` +
-    state.roster
+    getOrderedRoster()
       .map((c) => {
         const { cls, spec } = getClassSpec(c.classId, c.specId);
-        return `<option value="${c.id}" ${state.masterChar === c.id ? 'selected' : ''}>${esc(c.name)} — ${esc(spec.name)} ${esc(cls.name)}</option>`;
+        return `<option value="${c.id}" ${state.masterChar === c.id ? 'selected' : ''}>${c.isYou ? '★ ' : ''}${esc(c.name)}${c.isYou ? ' (You)' : ''} — ${esc(spec.name)} ${esc(cls.name)}</option>`;
       })
       .join('');
 
   // Sync toggles & mode
+  document.getElementById('masterMyGearOnly').checked = state.masterMyGearOnly;
+  document.getElementById('masterContestedWithMe').checked = state.masterContestedWithMe;
   document.getElementById('masterContestedOnly').checked = state.masterContestedOnly;
   document.getElementById('masterHideCollected').checked = state.masterHideCollected;
   document.getElementById('modeFlat').classList.toggle('active', state.masterGroupMode === 'flat');
@@ -712,12 +776,25 @@ function renderMasterView(masterMap) {
     if (state.masterChar !== 'all' && !entries.some((e) => e.char.id === state.masterChar)) {
       return false;
     }
-    if (state.masterContestedOnly) {
-      const distinct = new Set(entries.map((e) => e.char.id));
-      if (distinct.size < 2) return false;
-    }
-    if (state.masterHideCollected && entries.every((e) => e.collected)) {
+    const youEntries = entries.filter((e) => e.char.isYou);
+    const hasYou = youEntries.length > 0;
+    const distinct = new Set(entries.map((e) => e.char.id));
+
+    if (state.masterMyGearOnly && !hasYou) {
       return false;
+    }
+    if (state.masterContestedWithMe && !(hasYou && distinct.size >= 2)) {
+      return false;
+    }
+    if (state.masterContestedOnly && distinct.size < 2) {
+      return false;
+    }
+    if (state.masterHideCollected) {
+      if (state.masterMyGearOnly || state.masterContestedWithMe) {
+        if (youEntries.every((e) => e.collected)) return false;
+      } else if (entries.every((e) => e.collected)) {
+        return false;
+      }
     }
     if (query) {
       const hay = [
@@ -777,6 +854,7 @@ function renderMasterItemRow(row) {
   const distinctCharIds = new Set(entries.map((e) => e.char.id));
   const isContested = distinctCharIds.size > 1;
   const allCollected = entries.every((e) => e.collected);
+  const youNeedsUncollected = entries.some((e) => e.char.isYou && !e.collected);
 
   // Deduplicate enchants recommended for this item across needing characters
   const enchantMap = new Map();
@@ -791,9 +869,15 @@ function renderMasterItemRow(row) {
   const enchantsList = Array.from(enchantMap.values());
 
   const firstEntry = entries[0];
+  const rowClasses = [
+    allCollected ? 'row-collected' : '',
+    youNeedsUncollected ? 'row-you-need' : ''
+  ]
+    .filter(Boolean)
+    .join(' ');
 
   return `
-    <tr class="${allCollected ? 'row-collected' : ''}">
+    <tr class="${rowClasses}">
       <td class="item-cell">
         <div class="item-title-row">
           <span
@@ -817,7 +901,7 @@ function renderMasterItemRow(row) {
               return `
                 <button
                   type="button"
-                  class="need-chip ${e.collected ? 'is-done' : ''}"
+                  class="need-chip ${e.collected ? 'is-done' : ''} ${e.char.isYou ? 'is-you-chip' : ''}"
                   style="border-color:${cls.color}55"
                   data-action="toggle-collected-chip"
                   data-char-id="${e.char.id}"
@@ -825,6 +909,7 @@ function renderMasterItemRow(row) {
                   title="Click to toggle collected for ${esc(e.char.name)} (${esc(spec.name)} ${esc(cls.name)} — ${esc(e.slotLabel)})"
                 >
                   <span class="check-indicator">${e.collected ? '✓' : '○'}</span>
+                  ${e.char.isYou ? '<span class="you-star" aria-hidden="true">★</span>' : ''}
                   <span style="color:${cls.color}">${esc(e.char.name)}</span>
                   <span style="color:var(--text-muted);font-weight:500;">${esc(spec.name)}</span>
                 </button>
@@ -960,6 +1045,7 @@ function renderMasterGroupedByLocation(container, rows) {
 // RENDERING — VIEW 3: ENCHANTS SHOPPING LIST
 // =========================================================
 function renderEnchantsView() {
+  document.getElementById('enchantMyOnly').checked = state.enchantMyOnly;
   document.getElementById('enchantHideCollected').checked = state.enchantHideCollected;
   const list = buildEnchantsAggregation();
   const container = document.getElementById('enchantsTableContainer');
@@ -968,7 +1054,7 @@ function renderEnchantsView() {
     container.innerHTML = `
       <div class="empty-state">
         <h3>No enchants remaining</h3>
-        <p>Uncheck "Hide Slots Already Collected" to see all group enchants.</p>
+        <p>Try unchecking "My Enchants Only" or "Hide Slots Already Collected".</p>
       </div>
     `;
     return;
@@ -988,9 +1074,10 @@ function renderEnchantsView() {
         </thead>
         <tbody>
           ${list
-            .map(
-              ({ enchant, entries }) => `
-              <tr>
+            .map(({ enchant, entries }) => {
+              const youNeeds = entries.some((e) => e.char.isYou && !e.collected);
+              return `
+              <tr class="${youNeeds ? 'row-you-need' : ''}">
                 <td>
                   <div class="enchant-name">
                     <span>${esc(enchant.name)}</span>
@@ -1005,7 +1092,8 @@ function renderEnchantsView() {
                       .map((e) => {
                         const { cls } = getClassSpec(e.char.classId, e.char.specId);
                         return `
-                          <span class="need-chip ${e.collected ? 'is-done' : ''}" style="cursor:default;border-color:${cls.color}55">
+                          <span class="need-chip ${e.collected ? 'is-done' : ''} ${e.char.isYou ? 'is-you-chip' : ''}" style="cursor:default;border-color:${cls.color}55">
+                            ${e.char.isYou ? '<span class="you-star" aria-hidden="true">★</span>' : ''}
                             <span style="color:${cls.color}">${esc(e.char.name)}</span>
                             <span style="color:var(--text-muted)">(${esc(e.slotLabel)})</span>
                           </span>
@@ -1016,8 +1104,8 @@ function renderEnchantsView() {
                 </td>
                 <td class="source-drop">${esc(enchant.source)}</td>
               </tr>
-            `
-            )
+            `;
+            })
             .join('')}
         </tbody>
       </table>
@@ -1246,8 +1334,12 @@ function bindEvents() {
     state.masterSourceType = 'all';
     state.masterLocation = 'all';
     state.masterChar = 'all';
+    state.masterMyGearOnly = false;
+    state.masterContestedWithMe = false;
     state.masterContestedOnly = false;
     state.masterHideCollected = false;
+    state.enchantMyOnly = false;
+    state.enchantHideCollected = false;
     window.history.replaceState(null, '', window.location.pathname);
     showToast('Reset to default 5-man roster');
     renderAll();
@@ -1300,6 +1392,12 @@ function bindEvents() {
   });
 
   rosterGrid.addEventListener('click', (e) => {
+    const youBtn = e.target.closest('[data-action="set-you"]');
+    if (youBtn) {
+      setYouCharacter(youBtn.dataset.charId);
+      return;
+    }
+
     const btn = e.target.closest('[data-action="remove-char"]');
     if (!btn) return;
     const charId = btn.dataset.charId;
@@ -1331,8 +1429,14 @@ function bindEvents() {
     renderAll();
   });
 
-  // Character tables click delegation (checkbox & open drawer)
+  // Character tables click delegation (set-you, checkbox & open drawer)
   document.getElementById('characterTablesContainer').addEventListener('click', (e) => {
+    const youBtn = e.target.closest('[data-action="set-you"]');
+    if (youBtn) {
+      setYouCharacter(youBtn.dataset.charId);
+      return;
+    }
+
     const check = e.target.closest('[data-action="toggle-collected"]');
     if (check) {
       const char = state.roster.find((c) => c.id === check.dataset.charId);
@@ -1379,6 +1483,16 @@ function bindEvents() {
     const btn = e.target.closest('[data-source-filter]');
     if (!btn) return;
     state.masterSourceType = btn.dataset.sourceFilter;
+    renderMasterView(buildMasterCollectionMap());
+  });
+
+  document.getElementById('masterMyGearOnly').addEventListener('change', (e) => {
+    state.masterMyGearOnly = e.target.checked;
+    renderMasterView(buildMasterCollectionMap());
+  });
+
+  document.getElementById('masterContestedWithMe').addEventListener('change', (e) => {
+    state.masterContestedWithMe = e.target.checked;
     renderMasterView(buildMasterCollectionMap());
   });
 
@@ -1433,7 +1547,12 @@ function bindEvents() {
     }
   });
 
-  // View 3: Enchants toggle
+  // View 3: Enchants toggles
+  document.getElementById('enchantMyOnly').addEventListener('change', (e) => {
+    state.enchantMyOnly = e.target.checked;
+    renderEnchantsView();
+  });
+
   document.getElementById('enchantHideCollected').addEventListener('change', (e) => {
     state.enchantHideCollected = e.target.checked;
     renderEnchantsView();
