@@ -20,7 +20,7 @@ An interactive, zero-dependency web app for building Best-in-Slot (BiS) gear tab
   - Runs lightweight HTTP `HEAD`/`ETag` checks on startup and every 24 hours to automatically scrape new patches and raid phases without unnecessary traffic, plus one-click **↻ Update BiS** in the header bar.
 - **Guild & Farm Party Builder**
   - Pull your full guild roster (including WoW Forever first + last names via `name` + `surname` / `{first}-{surname}` slugs), specializations, and equipped gear via Blizzard's Battle.net API (`profile-forever-{region}` / `dynamic-forever-{region}` with optional realm fallback) when running locally with `server.py`.
-  - Automatically checks off BiS gear each guildie already has equipped.
+  - Automatically matches synced equipment by exact Blizzard item ID (`wowId`, with name fallback), remembers **previously seen equipped items** across re-syncs (even if a guildie later logs out in PvP or off-spec gear), and highlights **equipped ranked alternatives** (e.g., `Alt #1 0%`, `Alt #3 -1%`) in both the Guild Party Loot Table and the main BiS Planner / Alternatives Drawer.
   - Filter guildies by Role, Class, or name/surname, click to assemble a farming party, see the **Best Dungeons & Farming Spots** ranked by uncollected upgrades, view the party's live loot table, or load the party straight into the main BiS Planner.
   - Includes a built-in **Demo Guild** and **Export / Import Guild JSON** (so a synced guild snapshot can also be loaded statically on GitHub Pages!).
 
@@ -90,6 +90,7 @@ When hosted statically (e.g., GitHub Pages), the app automatically detects that 
 ├── styles.css          # Dark Azerothian gold-and-slate theme, class & item quality colors
 ├── app.js              # Roster state, BiS resolution, master collection aggregation, share links
 ├── guild.js            # Guild sync UI, Demo Guild, Farm Party Builder, top dungeons & party loot table
+├── equipmentMatch.js   # Shared exact wowId matching, seen-equipment history, and equipped-alt detection
 └── data/
     ├── classes.js      # 9 classes, 30 specs, roles, stat priorities, and group presets
     ├── bis_data.json   # Canonical consistent JSON snapshot scraped from wowtbc.gg

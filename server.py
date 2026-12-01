@@ -30,6 +30,7 @@ ROOT_DIR = pathlib.Path(__file__).resolve().parent
 DATA_DIR = ROOT_DIR / "data"
 BIS_SNAPSHOT_FILE = DATA_DIR / "bis_data.json"
 CACHE_DIR = ROOT_DIR / ".cache"
+SEEN_EQUIPMENT_FILE = CACHE_DIR / "seen_equipment.json"
 ENV_FILE = ROOT_DIR / ".env"
 
 # =========================================================
@@ -381,6 +382,90 @@ def extract_equipped_items(equip_data: dict) -> dict:
     return out
 
 
+_seen_equipment_lock = threading.Lock()
+
+
+def record_and_attach_seen_equipment(members: list) -> None:
+    """
+    Persists every item ever seen equipped on each character into .cache/seen_equipment.json
+    and attaches the merged list as `member["seenEquipment"]`.
+    """
+    if not members:
+        return
+    now = int(time.time())
+    with _seen_equipment_lock:
+        CACHE_DIR.mkdir(parents=True, exist_ok=True)
+        store = {}
+        if SEEN_EQUIPMENT_FILE.exists():
+            try:
+                loaded = json.loads(SEEN_EQUIPMENT_FILE.read_text(encoding="utf-8"))
+                if isinstance(loaded, dict):
+                    store = loaded
+            except Exception:
+                store = {}
+
+        dirty = False
+        for m in members:
+            if not isinstance(m, dict):
+                continue
+            member_key = str(m.get("id") or m.get("slug") or m.get("name") or "").strip().lower()
+            if not member_key:
+                continue
+
+            entry = store.get(member_key)
+            if not isinstance(entry, dict):
+                entry = {"name": m.get("name") or "", "items": {}}
+                store[member_key] = entry
+            items_map = entry.get("items")
+            if not isinstance(items_map, dict):
+                items_map = {}
+                entry["items"] = items_map
+
+            # Record any currently equipped items (and any incoming seenEquipment)
+            equipped = m.get("equipped") or {}
+            if isinstance(equipped, dict):
+                for slot_id, eq in equipped.items():
+                    if not isinstance(eq, dict):
+                        continue
+                    item_name = (eq.get("name") or "").strip()
+                    item_id = eq.get("itemId")
+                    if not item_name and item_id is None:
+                        continue
+                    key = f"id:{int(item_id)}" if isinstance(item_id, int) else f"name:{re.sub(r'[^a-z0-9]', '', item_name.lower())}"
+                    prev = items_map.get(key)
+                    if not prev:
+                        items_map[key] = {
+                            "itemId": item_id if isinstance(item_id, int) else None,
+                            "name": item_name,
+                            "quality": eq.get("quality") or "rare",
+                            "slot": slot_id,
+                            "firstSeenAt": now,
+                            "lastSeenAt": now,
+                        }
+                        dirty = True
+                    else:
+                        if prev.get("lastSeenAt") != now:
+                            prev["lastSeenAt"] = now
+                            dirty = True
+                        if item_name and not prev.get("name"):
+                            prev["name"] = item_name
+                            dirty = True
+                        if isinstance(item_id, int) and prev.get("itemId") is None:
+                            prev["itemId"] = item_id
+                            dirty = True
+
+            # Attach sorted list of all seen items to the member payload
+            m["seenEquipment"] = sorted(
+                items_map.values(),
+                key=lambda x: (-(x.get("lastSeenAt") or 0), (x.get("name") or "").lower()),
+            )
+
+        if dirty:
+            tmp = SEEN_EQUIPMENT_FILE.with_suffix(".json.tmp")
+            tmp.write_text(json.dumps(store, indent=2), encoding="utf-8")
+            os.replace(tmp, SEEN_EQUIPMENT_FILE)
+
+
 def fetch_guild_from_blizzard(region: str, guild_name: str, realm_name: str = "", min_level: int = 55, force_refresh: bool = False):
     region = region.strip().lower()
     if region not in ("us", "eu", "kr", "tw"):
@@ -399,6 +484,7 @@ def fetch_guild_from_blizzard(region: str, guild_name: str, realm_name: str = ""
         age = time.time() - cache_path.stat().st_mtime
         if age < CACHE_TTL_SECONDS:
             cached = json.loads(cache_path.read_text(encoding="utf-8"))
+            record_and_attach_seen_equipment(cached.get("members") or [])
             cached["fromCache"] = True
             cached["cacheAgeSeconds"] = int(age)
             return cached
@@ -516,6 +602,7 @@ def fetch_guild_from_blizzard(region: str, guild_name: str, realm_name: str = ""
                 pass
 
     members_out.sort(key=lambda c: (-c["level"], c["rank"], c["name"].lower()))
+    record_and_attach_seen_equipment(members_out)
 
     result = {
         "guild": {
@@ -795,7 +882,14 @@ class ForeverHandler(http.server.SimpleHTTPRequestHandler):
 
     def end_headers(self):
         parsed_path = urllib.parse.urlparse(getattr(self, "path", "")).path
-        if parsed_path.startswith("/data/") or parsed_path in ("/", "/index.html", "/app.js", "/guild.js"):
+        if parsed_path.startswith("/data/") or parsed_path in (
+            "/",
+            "/index.html",
+            "/app.js",
+            "/guild.js",
+            "/equipmentMatch.js",
+            "/styles.css",
+        ):
             self.send_header("Cache-Control", "no-cache")
         super().end_headers()
 

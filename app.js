@@ -11,6 +11,11 @@ import { ENCHANTS } from './data/enchants.js';
 import { ITEMS } from './data/items.js';
 import { BIS_LISTS, BIS_META } from './data/bisLists.js';
 import { initGuildView } from './guild.js';
+import {
+  analyzeCharacterEquipment,
+  mergeSeenEquipment,
+  extractShortDelta
+} from './equipmentMatch.js';
 
 const STORAGE_KEY = 'wow_forever_bis_planner_v1';
 
@@ -42,9 +47,20 @@ function makeId() {
   return `char_${Date.now().toString(36)}_${uidCounter++}`;
 }
 
-function createCharacter({ name, classId, specId, isYou = false, overrides = {}, enchantOverrides = {}, collected = {} }) {
+function createCharacter({
+  name,
+  classId,
+  specId,
+  isYou = false,
+  overrides = {},
+  enchantOverrides = {},
+  collected = {},
+  equipped = {},
+  seenEquipment = []
+}) {
   const cls = CLASSES[classId] || CLASSES.warrior;
   const resolvedSpecId = cls.specs[specId] ? specId : Object.keys(cls.specs)[0];
+  const mergedSeen = mergeSeenEquipment(seenEquipment, equipped);
   return {
     id: makeId(),
     name: name || (isYou ? 'You' : cls.name),
@@ -53,7 +69,9 @@ function createCharacter({ name, classId, specId, isYou = false, overrides = {},
     isYou: Boolean(isYou),
     overrides: { ...overrides },
     enchantOverrides: { ...enchantOverrides },
-    collected: { ...collected }
+    collected: { ...collected },
+    equipped: equipped && typeof equipped === 'object' ? { ...equipped } : {},
+    seenEquipment: mergedSeen
   };
 }
 
@@ -491,6 +509,15 @@ function renderSingleCharacterCard(char, masterMap) {
   const { cls, spec } = getClassSpec(char.classId, char.specId);
   const role = ROLES[spec.role];
   const prog = getCharProgress(char);
+  const equipAnalysis = analyzeCharacterEquipment(
+    char.classId,
+    char.specId,
+    char.equipped,
+    char.seenEquipment,
+    BIS_LISTS,
+    ITEMS,
+    SLOTS
+  );
 
   const rowsHtml = SLOTS.map((s) => {
     const resolved = resolveCharSlot(char, s.id);
@@ -514,6 +541,35 @@ function renderSingleCharacterCard(char, masterMap) {
     const { item, selectedOpt, isSwapped, enchant, slotDef, collected } = resolved;
     const srcMeta = SOURCE_TYPES[item.sourceType] || SOURCE_TYPES.dungeon;
     const tierMeta = TIER_META[selectedOpt.tier] || TIER_META.bis;
+    const slotMatch = equipAnalysis.slotInfo[s.id];
+
+    // Equipment / seen-history badges for this slot
+    let equipInlineBadge = '';
+    let wearingLineHtml = '';
+    if (equipAnalysis.equippedBisItemIds.has(item.id)) {
+      equipInlineBadge = '<span class="equip-badge equip-badge-wearing" title="Currently equipped in-game (Blizzard API)">⚔ Wearing</span>';
+    } else if (equipAnalysis.seenBisItemIds.has(item.id)) {
+      const curNote =
+        slotMatch && slotMatch.currentSlotEntry
+          ? ` (currently wearing ${slotMatch.currentSlotEntry.name})`
+          : '';
+      equipInlineBadge = `<span class="equip-badge equip-badge-seen" title="${esc(`Previously seen equipped in-game${curNote}`)}">✓ Seen Equipped</span>`;
+    }
+
+    if (slotMatch && slotMatch.status === 'alt_equipped' && slotMatch.matchedItem && slotMatch.matchedItem.id !== item.id) {
+      const delta = extractShortDelta(slotMatch.matchedOption && slotMatch.matchedOption.note);
+      wearingLineHtml = `<div class="wearing-line wearing-alt">⚔ Wearing Alt #${slotMatch.altRank}: <strong class="q-${slotMatch.matchedItem.quality}">${esc(slotMatch.matchedItem.name)}</strong>${delta ? ` <span>(${esc(delta)})</span>` : ''}</div>`;
+    } else if (slotMatch && slotMatch.status === 'alt_seen' && slotMatch.matchedItem && slotMatch.matchedItem.id !== item.id) {
+      const delta = extractShortDelta(slotMatch.matchedOption && slotMatch.matchedOption.note);
+      wearingLineHtml = `<div class="wearing-line wearing-seen">✓ Seen Alt #${slotMatch.altRank}: <strong class="q-${slotMatch.matchedItem.quality}">${esc(slotMatch.matchedItem.name)}</strong>${delta ? ` <span>(${esc(delta)})</span>` : ''}</div>`;
+    } else if (
+      slotMatch &&
+      slotMatch.currentSlotEntry &&
+      slotMatch.currentSlotEntry.name &&
+      !equipAnalysis.equippedBisItemIds.has(item.id)
+    ) {
+      wearingLineHtml = `<div class="wearing-line">Currently wearing: <span class="q-${slotMatch.currentSlotEntry.quality || 'rare'}">${esc(slotMatch.currentSlotEntry.name)}</span></div>`;
+    }
 
     // Check group contention
     const demand = masterMap.get(item.id);
@@ -553,6 +609,7 @@ function renderSingleCharacterCard(char, masterMap) {
             <span class="item-name q-${item.quality}">${esc(item.name)}</span>
             <span class="tier-badge tier-${selectedOpt.tier}">${esc(tierMeta.short)}</span>
             ${isSwapped ? '<span class="swapped-tag">Swapped</span>' : ''}
+            ${equipInlineBadge}
             ${
               otherNeeders.length > 0
                 ? `<span class="contested-badge" title="Also wanted by: ${esc(otherNeeders.map((c) => c.name).join(', '))}">⚡ ${otherNeeders.length + 1}x Contested</span>`
@@ -560,6 +617,7 @@ function renderSingleCharacterCard(char, masterMap) {
             }
           </div>
           <div class="item-stats">${esc(item.stats)}</div>
+          ${wearingLineHtml}
         </td>
         <td class="source-cell">
           <div class="source-top">
@@ -1158,12 +1216,41 @@ function renderDrawer() {
   document.getElementById('drawerTitle').textContent = `${slotLabel} — BiS & Alternatives`;
 
   const { slotDef, selectedOpt, enchant } = resolved;
+  const equipAnalysis = analyzeCharacterEquipment(
+    char.classId,
+    char.specId,
+    char.equipped,
+    char.seenEquipment,
+    BIS_LISTS,
+    ITEMS,
+    SLOTS
+  );
+  const slotMatch = equipAnalysis.slotInfo[slotId];
+
+  const currentEquippedBanner =
+    slotMatch && slotMatch.currentSlotEntry && slotMatch.currentSlotEntry.name
+      ? `
+        <div class="drawer-equipped-banner">
+          <span>⚔ Currently Equipped In-Game:</span>
+          <strong class="q-${slotMatch.currentSlotEntry.quality || 'rare'}">${esc(slotMatch.currentSlotEntry.name)}</strong>
+          ${
+            slotMatch.status === 'bis_equipped'
+              ? '<span class="equip-badge equip-badge-wearing">BiS</span>'
+              : slotMatch.status === 'alt_equipped'
+              ? `<span class="equip-badge equip-badge-alt">Alt #${slotMatch.altRank}</span>`
+              : ''
+          }
+        </div>
+      `
+      : '';
 
   const altCardsHtml = slotDef.options
     .map((option) => {
       const item = ITEMS[option.itemId];
       if (!item) return '';
       const isSelected = option.itemId === selectedOpt.itemId;
+      const isWornInGame = equipAnalysis.equippedBisItemIds.has(item.id);
+      const isSeenBefore = !isWornInGame && equipAnalysis.seenBisItemIds.has(item.id);
       const tierMeta = TIER_META[option.tier] || TIER_META.bis;
       const srcMeta = SOURCE_TYPES[item.sourceType] || SOURCE_TYPES.dungeon;
 
@@ -1193,10 +1280,12 @@ function renderDrawer() {
             <div class="alt-card-title">
               <span class="item-name q-${item.quality}">${esc(item.name)}</span>
               <span class="tier-badge tier-${option.tier}" title="${esc(tierMeta.desc)}">${esc(tierMeta.label)}</span>
+              ${isWornInGame ? '<span class="equip-badge equip-badge-wearing">⚔ Wearing In-Game</span>' : ''}
+              ${isSeenBefore ? '<span class="equip-badge equip-badge-seen">✓ Seen Before</span>' : ''}
             </div>
             ${
               isSelected
-                ? '<span class="selected-pill">✓ Equipped</span>'
+                ? '<span class="selected-pill">✓ Planned</span>'
                 : '<span class="select-pill-outline">Select</span>'
             }
           </div>
@@ -1282,6 +1371,7 @@ function renderDrawer() {
   }
 
   document.getElementById('drawerBody').innerHTML = `
+    ${currentEquippedBanner}
     <div>
       <div class="drawer-section-title">
         <span>Gear Options (${slotDef.options.length}) — BiS → Sidegrade → Pre-BiS → Easy</span>

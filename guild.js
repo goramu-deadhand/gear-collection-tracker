@@ -8,6 +8,11 @@ import {
 import { ENCHANTS } from './data/enchants.js';
 import { ITEMS } from './data/items.js';
 import { BIS_LISTS } from './data/bisLists.js';
+import {
+  analyzeCharacterEquipment,
+  mergeSeenEquipment,
+  extractShortDelta
+} from './equipmentMatch.js';
 
 const GUILD_STORAGE_KEY = 'wow_forever_guild_state_v1';
 
@@ -150,51 +155,67 @@ function esc(str) {
     .replace(/'/g, '&#39;');
 }
 
-function normalizeName(s) {
-  return (s || '').toLowerCase().replace(/[^a-z0-9]/g, '');
-}
-
 /**
- * Auto-matches a member's Blizzard API equipped gear against their spec's BiS slot item
- * (and also respects manual collected toggles).
+ * Re-computes exact wowId/name matches, seen-equipment history, and equipped alternatives
+ * for a member against their active spec's BiS list.
  */
-function computeMemberCollectedFromEquipment(member) {
-  const bis = BIS_LISTS[`${member.classId}:${member.specId}`] || {};
-  const equippedList = Object.values(member.equipped || {});
-  const equippedNormSet = new Set(equippedList.map((e) => normalizeName(e.name)));
-  const autoCollected = {};
-
-  for (const s of SLOTS) {
-    const slotDef = bis[s.id];
-    if (!slotDef || !slotDef.options || slotDef.options.length === 0) continue;
-    const bisItem = ITEMS[slotDef.options[0].itemId];
-    if (!bisItem) continue;
-
-    // Match full name OR either half of "Alliance / Horde" dual-named items
-    const candidates = bisItem.name.split('/').map((part) => normalizeName(part));
-    if (candidates.some((c) => c && equippedNormSet.has(c))) {
-      autoCollected[s.id] = true;
-    }
-  }
-  return autoCollected;
+function refreshMemberEquipmentAnalysis(member) {
+  member.seenEquipment = mergeSeenEquipment(member.seenEquipment, member.equipped);
+  const analysis = analyzeCharacterEquipment(
+    member.classId,
+    member.specId,
+    member.equipped,
+    member.seenEquipment,
+    BIS_LISTS,
+    ITEMS,
+    SLOTS
+  );
+  member.autoCollected = analysis.autoCollected;
+  member.slotMatchInfo = analysis.slotInfo;
+  member.equippedBisItemIds = analysis.equippedBisItemIds;
+  member.seenBisItemIds = analysis.seenBisItemIds;
+  return member;
 }
 
-function hydrateMembers(rawMembers) {
+function hydrateMembers(rawMembers, prevMembers = []) {
+  const prevByKey = new Map();
+  for (const pm of prevMembers || []) {
+    if (pm.id) prevByKey.set(pm.id, pm);
+    if (pm.slug) prevByKey.set(`slug:${pm.slug}`, pm);
+    if (pm.name) prevByKey.set(`name:${pm.name.toLowerCase()}`, pm);
+  }
+
   return rawMembers.map((m) => {
+    const prev =
+      prevByKey.get(m.id) ||
+      (m.slug ? prevByKey.get(`slug:${m.slug}`) : null) ||
+      (m.name ? prevByKey.get(`name:${m.name.toLowerCase()}`) : null);
+
     const cls = CLASSES[m.classId] ? m.classId : 'warrior';
-    const specId = CLASSES[cls].specs[m.specId]
-      ? m.specId
+    const rawSpecId = m.specId || (prev && prev.specId);
+    const specId = CLASSES[cls].specs[rawSpecId]
+      ? rawSpecId
       : Object.keys(CLASSES[cls].specs)[0];
+
+    const mergedCollected = {
+      ...((prev && prev.collected) || {}),
+      ...(m.collected || {})
+    };
+    const mergedSeen = mergeSeenEquipment(
+      prev && prev.seenEquipment,
+      m.equipped || {},
+      m.seenEquipment || []
+    );
+
     const hydrated = {
       ...m,
       classId: cls,
       specId,
       equipped: m.equipped || {},
-      collected: m.collected || {}
+      seenEquipment: mergedSeen,
+      collected: mergedCollected
     };
-    const autoCol = computeMemberCollectedFromEquipment(hydrated);
-    hydrated.autoCollected = autoCol;
-    return hydrated;
+    return refreshMemberEquipmentAnalysis(hydrated);
   });
 }
 
@@ -230,6 +251,7 @@ function buildPartyLootMap(partyMembers) {
       const enchant = slotDef.enchantId ? ENCHANTS[slotDef.enchantId] : null;
       const collected = isSlotCollectedForMember(member, s.id);
       const slotLabel = s.id === 'ranged' ? CLASSES[member.classId].rangedLabel : s.label;
+      const matchInfo = (member.slotMatchInfo && member.slotMatchInfo[s.id]) || null;
 
       if (!map.has(item.id)) {
         map.set(item.id, { item, entries: [] });
@@ -240,7 +262,8 @@ function buildPartyLootMap(partyMembers) {
         slotLabel,
         enchant,
         collected,
-        fromEquipment: Boolean(member.autoCollected && member.autoCollected[s.id])
+        fromEquipment: Boolean(member.autoCollected && member.autoCollected[s.id]),
+        matchInfo
       });
     }
   }
@@ -257,7 +280,9 @@ function saveGuildState() {
       JSON.stringify({
         form: gState.form,
         guildInfo: gState.guildInfo,
-        members: gState.members.map(({ autoCollected, ...rest }) => rest),
+        members: gState.members.map(
+          ({ autoCollected, slotMatchInfo, equippedBisItemIds, seenBisItemIds, ...rest }) => rest
+        ),
         partyIds: gState.partyIds,
         farmGroupMode: gState.farmGroupMode,
         farmHideCollected: gState.farmHideCollected
@@ -351,9 +376,11 @@ async function syncGuildFromApi(forceRefresh = false) {
       throw new Error(data.error || `Sync failed (HTTP ${resp.status})`);
     }
 
+    const prevMembers = gState.members || [];
+    const prevPartyIds = new Set(gState.partyIds || []);
     gState.guildInfo = data.guild;
-    gState.members = hydrateMembers(data.members || []);
-    gState.partyIds = [];
+    gState.members = hydrateMembers(data.members || [], prevMembers);
+    gState.partyIds = gState.members.filter((m) => prevPartyIds.has(m.id)).map((m) => m.id);
     gState.farmLocation = 'all';
     gState.syncError = '';
     saveGuildState();
@@ -699,6 +726,27 @@ function renderPartyLootSection(partyMembers) {
             ${entries
               .map((e) => {
                 const { cls, spec } = getClassSpec(e.member.classId, e.member.specId);
+                const mi = e.matchInfo;
+                let statusBadge = '';
+                let tooltip = e.collected
+                  ? 'Equipped / Collected (click to mark needed)'
+                  : 'Click to mark collected';
+
+                if (e.collected && mi && mi.status === 'bis_equipped') {
+                  tooltip = `Currently wearing BiS: ${mi.matchedItem.name} (click to mark needed)`;
+                } else if (e.collected && mi && mi.status === 'bis_seen') {
+                  statusBadge = '<span class="chip-seen-tag" title="Previously seen equipped">seen</span>';
+                  const cur = mi.currentSlotEntry ? ` (currently wearing ${mi.currentSlotEntry.name})` : '';
+                  tooltip = `Previously seen wearing BiS: ${mi.matchedItem.name}${cur} (click to mark needed)`;
+                } else if (!e.collected && mi && (mi.status === 'alt_equipped' || mi.status === 'alt_seen')) {
+                  const delta = extractShortDelta(mi.matchedOption && mi.matchedOption.note);
+                  const verb = mi.status === 'alt_equipped' ? 'Wearing' : 'Seen';
+                  statusBadge = `<span class="chip-alt-tag">${mi.status === 'alt_seen' ? 'Seen ' : ''}Alt #${mi.altRank}${delta ? ` ${delta}` : ''}</span>`;
+                  tooltip = `${verb} Alt #${mi.altRank}: ${mi.matchedItem.name}${delta ? ` (${delta} vs BiS)` : ''} — click to mark collected`;
+                } else if (!e.collected && mi && mi.status === 'other_equipped' && mi.currentSlotEntry) {
+                  tooltip = `Currently wearing: ${mi.currentSlotEntry.name} — click to mark collected`;
+                }
+
                 return `
                   <button
                     type="button"
@@ -707,11 +755,12 @@ function renderPartyLootSection(partyMembers) {
                     data-guild-action="toggle-farm-collected"
                     data-member-id="${e.member.id}"
                     data-slot-id="${e.slotId}"
-                    title="${e.collected ? 'Equipped / Collected (click to mark needed)' : 'Click to mark collected'}"
+                    title="${esc(tooltip)}"
                   >
                     <span class="check-indicator">${e.collected ? '✓' : '○'}</span>
                     <span style="color:${cls.color}">${esc(e.member.name)}</span>
                     <span style="color:var(--text-muted);font-weight:500;">${esc(spec.name)}</span>
+                    ${statusBadge}
                   </button>
                 `;
               })
@@ -1334,7 +1383,7 @@ function bindGuildEvents() {
       const member = gState.members.find((m) => m.id === target.dataset.memberId);
       if (member) {
         member.specId = target.value;
-        member.autoCollected = computeMemberCollectedFromEquipment(member);
+        refreshMemberEquipmentAnalysis(member);
         saveGuildState();
         renderGuildView();
       }
@@ -1376,7 +1425,9 @@ function bindGuildEvents() {
           classId: m.classId,
           specId: m.specId,
           isYou: idx === 0,
-          collected: mergedCollected
+          collected: mergedCollected,
+          equipped: m.equipped || {},
+          seenEquipment: m.seenEquipment || []
         };
       });
       callbacks.onLoadPartyIntoPlanner(plannerPayload);
