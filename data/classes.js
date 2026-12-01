@@ -48,6 +48,7 @@ export const SOURCE_TYPES = {
   vendor: { label: 'Vendor (Reals)', color: '#c77dff', icon: '🪙' },
   quest: { label: 'Quest / Tier 0.5', color: '#f4d35e', icon: '📜' },
   reputation: { label: 'Reputation', color: '#52b788', icon: '🚩' },
+  pvp: { label: 'PvP / Honor', color: '#e76f51', icon: '⚔️' },
   world: { label: 'World / BoE', color: '#f28482', icon: '🌍' }
 };
 
@@ -117,6 +118,14 @@ export const CLASSES = {
         weaponStyle: '2h',
         statPriority: 'Hit Rating (8% w/ Precision) > Strength > Crit Rating > Spell Power > Expertise',
         summary: 'Rebalanced hybrid 2H brawler wielding Forest Defender\'s Axe and Soulforge/physical DPS Plate.'
+      },
+      shockadin: {
+        id: 'shockadin',
+        name: 'Shockadin',
+        role: 'caster',
+        weaponStyle: '2h',
+        statPriority: 'Spell Hit Rating > Spell Power > Spell Crit Rating > Intellect > Strength',
+        summary: 'Holy Shock & Judgement spell-burst Paladin blending Spell Power, Crit, and plate utility.'
       }
     }
   },
@@ -151,6 +160,14 @@ export const CLASSES = {
         weaponStyle: '2h',
         statPriority: 'Agility > Hit Rating (8%) > Crit Rating > Attack Power',
         summary: 'Agility-stacking specialist leveraging Expose Weakness, traps, and Beastslayer\'s Trident.'
+      },
+      survival_melee: {
+        id: 'survival_melee',
+        name: 'Survival (Melee)',
+        role: 'melee',
+        weaponStyle: 'dw',
+        statPriority: 'Hit Rating (8%) > Agility > Crit Rating > Attack Power > Strength',
+        summary: 'Dual-wielding WoW Forever melee Hunter maximizing Raptor Strike, Mongoose Bite, and Agility scaling.'
       }
     }
   },

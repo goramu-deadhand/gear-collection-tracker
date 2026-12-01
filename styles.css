@@ -147,6 +147,20 @@ html, body {
   flex-wrap: wrap;
 }
 
+.bis-update-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.bis-update-wrap.hidden {
+  display: none;
+}
+
+.select-bis-phase {
+  min-width: 138px;
+}
+
 .main-nav {
   border-top: 1px solid var(--border-subtle);
   background: rgba(18, 23, 34, 0.72);

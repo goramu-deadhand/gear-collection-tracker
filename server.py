@@ -24,7 +24,11 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
+import scrape_bis
+
 ROOT_DIR = pathlib.Path(__file__).resolve().parent
+DATA_DIR = ROOT_DIR / "data"
+BIS_SNAPSHOT_FILE = DATA_DIR / "bis_data.json"
 CACHE_DIR = ROOT_DIR / ".cache"
 ENV_FILE = ROOT_DIR / ".env"
 
@@ -49,6 +53,9 @@ load_dotenv(ENV_FILE)
 
 PORT = int(os.environ.get("PORT", "8765"))
 CACHE_TTL_SECONDS = int(os.environ.get("GUILD_CACHE_TTL", "900"))  # 15 minutes
+BIS_AUTO_UPDATE = os.environ.get("BIS_AUTO_UPDATE", "1").strip().lower() not in ("0", "false", "no", "off")
+BIS_CHECK_INTERVAL_SECONDS = max(300, int(os.environ.get("BIS_CHECK_INTERVAL_SECONDS", "86400")))  # 24h default
+BIS_INITIAL_CHECK_DELAY = max(0, int(os.environ.get("BIS_INITIAL_CHECK_DELAY", "5")))
 
 # =========================================================
 # CLASS & SPEC MAPPINGS (Blizzard Playable Class IDs -> App IDs)
@@ -579,11 +586,218 @@ def save_credentials_to_dotenv(client_id: str, client_secret: str) -> None:
 
 
 # =========================================================
+# BIS DATA UPDATE MANAGEMENT (wowtbc.gg)
+# =========================================================
+_bis_update_lock = threading.Lock()
+_bis_update_state = {
+    "updating": False,
+    "checking": False,
+    "lastUpdatedAt": None,
+    "lastCheckedAt": None,
+    "nextCheckAt": None,
+    "lastCheckStatus": None,  # "up-to-date" | "updated" | "error"
+    "lastCheckReason": None,
+    "changedSpecs": [],
+    "newPhasesDetected": [],
+    "lastError": None,
+}
+
+
+def get_bis_status() -> dict:
+    meta = {
+        "source": scrape_bis.INDEX_URL,
+        "scrapedAt": None,
+        "phase": "pre-raid",
+        "availablePhases": ["pre-raid", "pre-raid-realistic"],
+        "specCount": 0,
+        "itemCount": 0,
+        "enchantCount": 0,
+        "hasSnapshot": BIS_SNAPSHOT_FILE.exists(),
+        "hasFingerprint": False,
+    }
+    if BIS_SNAPSHOT_FILE.exists():
+        try:
+            snap = json.loads(BIS_SNAPSHOT_FILE.read_text(encoding="utf-8"))
+            for k in ("source", "scrapedAt", "phase", "availablePhases", "specCount", "itemCount", "enchantCount"):
+                if k in snap:
+                    meta[k] = snap[k]
+            fp = snap.get("fingerprint") or {}
+            meta["hasFingerprint"] = bool(fp.get("specEtags"))
+        except Exception:
+            pass
+
+    meta["autoUpdateEnabled"] = BIS_AUTO_UPDATE
+    meta["checkIntervalSeconds"] = BIS_CHECK_INTERVAL_SECONDS
+    meta["updating"] = _bis_update_state["updating"]
+    meta["checking"] = _bis_update_state["checking"]
+    meta["lastCheckedAt"] = _bis_update_state["lastCheckedAt"]
+    meta["nextCheckAt"] = _bis_update_state["nextCheckAt"]
+    meta["lastCheckStatus"] = _bis_update_state["lastCheckStatus"]
+    meta["lastCheckReason"] = _bis_update_state["lastCheckReason"]
+    meta["changedSpecs"] = list(_bis_update_state["changedSpecs"])
+    meta["newPhasesDetected"] = list(_bis_update_state["newPhasesDetected"])
+    meta["lastError"] = _bis_update_state["lastError"]
+    return meta
+
+
+def trigger_bis_update(phase: str = "pre-raid", max_alts: int | None = None) -> dict:
+    phase = (phase or "pre-raid").strip().lower()
+    if not re.fullmatch(r"[a-z0-9-]+", phase):
+        raise ValueError("Invalid phase name. Expected lowercase letters, digits, and hyphens.")
+    if max_alts is not None:
+        if not isinstance(max_alts, int) or max_alts < 0 or max_alts > 50:
+            raise ValueError("maxAlts must be an integer between 0 and 50.")
+
+    if not _bis_update_lock.acquire(blocking=False):
+        raise BlockingIOError("A BiS list update is already in progress.")
+
+    _bis_update_state["updating"] = True
+    _bis_update_state["lastError"] = None
+    try:
+        result = scrape_bis.update_bis_data(
+            phase=phase,
+            max_alts=max_alts,
+            json_out=BIS_SNAPSHOT_FILE,
+            write_app_js=True,
+        )
+        _bis_update_state["lastUpdatedAt"] = result.get("scrapedAt")
+        if result.get("newPhases"):
+            _bis_update_state["newPhasesDetected"] = list(result["newPhases"])
+        return result
+    except Exception as exc:
+        _bis_update_state["lastError"] = str(exc)
+        raise
+    finally:
+        _bis_update_state["updating"] = False
+        _bis_update_lock.release()
+
+
+def check_and_auto_update_bis(force_phase: str | None = None, auto_scrape: bool = True) -> dict:
+    """
+    Runs a lightweight HTTP header (HEAD / ETag + app-data.json) check against wowtbc.gg.
+    If changes or new raid phases are detected and auto_scrape=True, automatically scrapes & updates.
+    """
+    if _bis_update_state["updating"] or _bis_update_state["checking"]:
+        raise BlockingIOError("A BiS check or update is already in progress.")
+
+    _bis_update_state["checking"] = True
+    try:
+        chk = scrape_bis.check_for_updates(snapshot_path=BIS_SNAPSHOT_FILE)
+        _bis_update_state["lastCheckedAt"] = chk.get("checkedAt")
+        _bis_update_state["lastCheckReason"] = chk.get("reason")
+        _bis_update_state["changedSpecs"] = list(chk.get("changedSpecs") or [])
+
+        if not chk.get("updateNeeded"):
+            _bis_update_state["lastCheckStatus"] = "up-to-date"
+            _bis_update_state["lastError"] = None
+            return {
+                "ok": True,
+                "checkedAt": chk.get("checkedAt"),
+                "updateNeeded": False,
+                "updated": False,
+                "reason": chk.get("reason"),
+                "changedSpecs": [],
+                "newPhases": [],
+            }
+
+        if not auto_scrape:
+            _bis_update_state["lastCheckStatus"] = "update-available"
+            return {
+                "ok": True,
+                "checkedAt": chk.get("checkedAt"),
+                "updateNeeded": True,
+                "updated": False,
+                "reason": chk.get("reason"),
+                "changedSpecs": chk.get("changedSpecs") or [],
+                "newPhases": [],
+            }
+    except Exception as exc:
+        _bis_update_state["lastCheckStatus"] = "error"
+        _bis_update_state["lastError"] = str(exc)
+        raise
+    finally:
+        _bis_update_state["checking"] = False
+
+    # Changes detected via headers -> automatically scrape using active phase
+    current_phase = force_phase or get_bis_status().get("phase") or "pre-raid"
+    update_res = trigger_bis_update(phase=current_phase)
+    _bis_update_state["lastCheckStatus"] = "updated"
+    return {
+        "ok": True,
+        "checkedAt": chk.get("checkedAt"),
+        "updateNeeded": True,
+        "updated": True,
+        "reason": chk.get("reason"),
+        "changedSpecs": chk.get("changedSpecs") or [],
+        "phase": update_res.get("phase"),
+        "scrapedAt": update_res.get("scrapedAt"),
+        "specCount": update_res.get("specCount"),
+        "itemCount": update_res.get("itemCount"),
+        "enchantCount": update_res.get("enchantCount"),
+        "availablePhases": update_res.get("availablePhases"),
+        "newPhases": update_res.get("newPhases") or [],
+        "newSpecs": update_res.get("newSpecs") or [],
+    }
+
+
+def start_bis_auto_checker(stop_event: threading.Event) -> threading.Thread | None:
+    if not BIS_AUTO_UPDATE:
+        return None
+
+    def _loop():
+        # Brief delay so HTTP server starts immediately
+        if BIS_INITIAL_CHECK_DELAY > 0 and stop_event.wait(BIS_INITIAL_CHECK_DELAY):
+            return
+
+        while not stop_event.is_set():
+            try:
+                res = check_and_auto_update_bis(auto_scrape=True)
+                if res.get("updated"):
+                    print(
+                        f"[BiS Auto-Check] Change detected ({res.get('reason')}) -> "
+                        f"updated {res.get('specCount')} specs, {res.get('itemCount')} items "
+                        f"(phase={res.get('phase')}).",
+                        flush=True,
+                    )
+                    if res.get("newPhases"):
+                        print(
+                            f"[BiS Auto-Check] NEW RAID PHASE(S) DETECTED on wowtbc.gg: {', '.join(res['newPhases'])}",
+                            flush=True,
+                        )
+                    if res.get("newSpecs"):
+                        print(
+                            f"[BiS Auto-Check] NEW SPEC(S) DETECTED on wowtbc.gg: {', '.join(res['newSpecs'])}",
+                            flush=True,
+                        )
+                else:
+                    print(f"[BiS Auto-Check] Up to date — {res.get('reason')}", flush=True)
+            except BlockingIOError:
+                pass
+            except Exception as exc:
+                print(f"[BiS Auto-Check] Header check failed (will retry next cycle): {exc}", flush=True)
+
+            next_ts = time.time() + BIS_CHECK_INTERVAL_SECONDS
+            _bis_update_state["nextCheckAt"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(next_ts))
+            if stop_event.wait(BIS_CHECK_INTERVAL_SECONDS):
+                return
+
+    t = threading.Thread(target=_loop, name="bis-auto-checker", daemon=True)
+    t.start()
+    return t
+
+
+# =========================================================
 # HTTP SERVER (STATIC FILES + /api/*)
 # =========================================================
 class ForeverHandler(http.server.SimpleHTTPRequestHandler):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, directory=str(ROOT_DIR), **kwargs)
+
+    def end_headers(self):
+        parsed_path = urllib.parse.urlparse(getattr(self, "path", "")).path
+        if parsed_path.startswith("/data/") or parsed_path in ("/", "/index.html", "/app.js", "/guild.js"):
+            self.send_header("Cache-Control", "no-cache")
+        super().end_headers()
 
     def send_json(self, payload: dict, status: int = 200):
         body = json.dumps(payload).encode("utf-8")
@@ -594,14 +808,74 @@ class ForeverHandler(http.server.SimpleHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    def _is_localhost(self) -> bool:
+        client_ip = (self.client_address or ("", 0))[0]
+        return client_ip in ("127.0.0.1", "::1", "::ffff:127.0.0.1")
+
     def do_POST(self):
         parsed = urllib.parse.urlparse(self.path)
+
+        if parsed.path == "/api/bis/check":
+            if not self._is_localhost():
+                self.send_json({"ok": False, "error": "BiS checks can only be triggered from localhost."}, status=403)
+                return
+            try:
+                length = int(self.headers.get("Content-Length") or "0")
+                payload = {}
+                if length > 0:
+                    if length > 8192:
+                        raise ValueError("Request body too large.")
+                    raw = self.rfile.read(length).decode("utf-8")
+                    if raw.strip():
+                        payload = json.loads(raw)
+                auto_scrape = bool(payload.get("autoScrape", True))
+                phase = payload.get("phase")
+                if phase is not None:
+                    phase = str(phase).strip() or None
+                result = check_and_auto_update_bis(force_phase=phase, auto_scrape=auto_scrape)
+                self.send_json(result, status=200)
+            except BlockingIOError as exc:
+                self.send_json({"ok": False, "error": str(exc)}, status=409)
+            except ValueError as exc:
+                self.send_json({"ok": False, "error": str(exc)}, status=400)
+            except Exception as exc:
+                self.send_json({"ok": False, "error": f"Header check failed: {exc}"}, status=502)
+            return
+
+        if parsed.path == "/api/bis/update":
+            if not self._is_localhost():
+                self.send_json({"ok": False, "error": "BiS updates can only be triggered from localhost."}, status=403)
+                return
+            try:
+                length = int(self.headers.get("Content-Length") or "0")
+                payload = {}
+                if length > 0:
+                    if length > 8192:
+                        raise ValueError("Request body too large.")
+                    raw = self.rfile.read(length).decode("utf-8")
+                    if raw.strip():
+                        payload = json.loads(raw)
+                phase = str(payload.get("phase") or "pre-raid").strip()
+                max_alts = payload.get("maxAlts", None)
+                if max_alts is not None and max_alts != "":
+                    max_alts = int(max_alts)
+                else:
+                    max_alts = None
+                result = trigger_bis_update(phase=phase, max_alts=max_alts)
+                self.send_json(result, status=200)
+            except BlockingIOError as exc:
+                self.send_json({"ok": False, "error": str(exc)}, status=409)
+            except ValueError as exc:
+                self.send_json({"ok": False, "error": str(exc)}, status=400)
+            except Exception as exc:
+                self.send_json({"ok": False, "error": f"Failed to update BiS lists: {exc}"}, status=502)
+            return
+
         if parsed.path != "/api/credentials":
             self.send_json({"ok": False, "error": "Not found"}, status=404)
             return
 
-        client_ip = (self.client_address or ("", 0))[0]
-        if client_ip not in ("127.0.0.1", "::1", "::ffff:127.0.0.1"):
+        if not self._is_localhost():
             self.send_json({"ok": False, "error": "Credentials can only be configured from localhost."}, status=403)
             return
 
@@ -622,6 +896,10 @@ class ForeverHandler(http.server.SimpleHTTPRequestHandler):
 
     def do_GET(self):
         parsed = urllib.parse.urlparse(self.path)
+        if parsed.path == "/api/bis/status":
+            self.send_json({"ok": True, **get_bis_status()}, status=200)
+            return
+
         if parsed.path == "/api/health":
             cid, csec = get_credentials()
             cached_files = []
@@ -644,6 +922,7 @@ class ForeverHandler(http.server.SimpleHTTPRequestHandler):
                 "mode": "local",
                 "hasCredentials": bool(cid and csec),
                 "cachedGuilds": cached_files[:10],
+                "bis": get_bis_status(),
             })
             return
 
@@ -686,12 +965,28 @@ class ReusableTCPServer(socketserver.ThreadingTCPServer):
 def main():
     cid, csec = get_credentials()
     cred_status = "CONFIGURED" if (cid and csec) else "NOT SET (copy .env.example to .env to enable live Blizzard sync)"
+    bis_info = get_bis_status()
+    bis_summary = (
+        f"{bis_info['phase']} ({bis_info['specCount']} specs, {bis_info['itemCount']} items, scraped {bis_info['scrapedAt']})"
+        if bis_info.get("scrapedAt")
+        else "bundled data (run POST /api/bis/update or python3 scrape_bis.py to refresh from wowtbc.gg)"
+    )
+    auto_status = (
+        f"ENABLED (HEAD/ETag check every {BIS_CHECK_INTERVAL_SECONDS // 3600}h)"
+        if BIS_AUTO_UPDATE and BIS_CHECK_INTERVAL_SECONDS >= 3600
+        else (f"ENABLED (HEAD/ETag check every {BIS_CHECK_INTERVAL_SECONDS}s)" if BIS_AUTO_UPDATE else "DISABLED")
+    )
     print(f"WoW Forever BiS & Guild Loot Server running at http://localhost:{PORT}", flush=True)
     print(f"Battle.net API Credentials: {cred_status}", flush=True)
+    print(f"BiS Data (wowtbc.gg):       {bis_summary}", flush=True)
+    print(f"BiS Auto-Check & Scrape:    {auto_status}", flush=True)
+    stop_event = threading.Event()
+    start_bis_auto_checker(stop_event)
     with ReusableTCPServer(("0.0.0.0", PORT), ForeverHandler) as httpd:
         try:
             httpd.serve_forever()
         except KeyboardInterrupt:
+            stop_event.set()
             print("\nServer stopped.", flush=True)
 
 

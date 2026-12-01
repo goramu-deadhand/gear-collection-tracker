@@ -9,7 +9,7 @@ import {
 } from './data/classes.js';
 import { ENCHANTS } from './data/enchants.js';
 import { ITEMS } from './data/items.js';
-import { BIS_LISTS } from './data/bisLists.js';
+import { BIS_LISTS, BIS_META } from './data/bisLists.js';
 import { initGuildView } from './guild.js';
 
 const STORAGE_KEY = 'wow_forever_bis_planner_v1';
@@ -1612,12 +1612,116 @@ function bindEvents() {
 }
 
 // =========================================================
+// WOWTBC.GG SERVER BIS UPDATER
+// =========================================================
+function formatPhaseLabel(phase) {
+  const normalized = String(phase || 'pre-raid').toLowerCase();
+  if (normalized === 'pre-raid') return 'Pre-Raid';
+  if (normalized === 'pre-raid-realistic') return 'Pre-Raid Realistic';
+  return normalized
+    .split('-')
+    .map((w) => (w ? w[0].toUpperCase() + w.slice(1) : ''))
+    .join(' ');
+}
+
+function updateBrandSubtitle() {
+  const el = document.getElementById('brandSubtitle');
+  if (!el || !BIS_META) return;
+  const phaseLabel = formatPhaseLabel(BIS_META.phase);
+  const specCount = BIS_META.specCount || Object.keys(BIS_LISTS).length;
+  const dateBit = BIS_META.scrapedAt
+    ? ` • Updated ${new Date(BIS_META.scrapedAt).toLocaleDateString()}`
+    : '';
+  el.textContent = `${phaseLabel} (wowtbc.gg) • All ${specCount} Specs • Enchants & Group Loot Aggregator${dateBit}`;
+}
+
+async function initBisUpdater() {
+  updateBrandSubtitle();
+  const wrap = document.getElementById('bisUpdateWrap');
+  const select = document.getElementById('bisPhaseSelect');
+  const btn = document.getElementById('updateBisBtn');
+  const label = document.getElementById('updateBisLabel');
+  if (!wrap || !select || !btn || !label) return;
+
+  try {
+    const resp = await fetch('/api/health', { cache: 'no-store' });
+    if (!resp.ok) return;
+    const health = await resp.json();
+    if (!health || !health.ok || health.mode !== 'local') return;
+
+    const bis = health.bis || {};
+    const phases = Array.isArray(bis.availablePhases) && bis.availablePhases.length > 0
+      ? bis.availablePhases
+      : ['pre-raid', 'pre-raid-realistic'];
+    const currentPhase = bis.phase || (BIS_META && BIS_META.phase) || 'pre-raid';
+
+    select.innerHTML = phases
+      .map((p) => `<option value="${esc(p)}"${p === currentPhase ? ' selected' : ''}>${esc(formatPhaseLabel(p))}</option>`)
+      .join('');
+
+    const tooltipParts = ['Refresh BiS lists & alternatives from wowtbc.gg'];
+    if (bis.autoUpdateEnabled) {
+      const hrs = Math.round((bis.checkIntervalSeconds || 86400) / 3600);
+      tooltipParts.push(`Auto-checks ETag headers every ${hrs}h`);
+    }
+    if (bis.lastCheckedAt) {
+      tooltipParts.push(`Last checked: ${new Date(bis.lastCheckedAt).toLocaleString()}`);
+    }
+    if (bis.scrapedAt) {
+      tooltipParts.push(`Last updated: ${new Date(bis.scrapedAt).toLocaleString()}`);
+    }
+    btn.title = tooltipParts.join(' • ');
+    wrap.classList.remove('hidden');
+
+    if (Array.isArray(bis.newPhasesDetected) && bis.newPhasesDetected.length > 0) {
+      const labels = bis.newPhasesDetected.map(formatPhaseLabel).join(', ');
+      showToast(`New raid phase detected on wowtbc.gg: ${labels}! Select it in the header.`);
+    } else if (bis.scrapedAt && BIS_META && BIS_META.scrapedAt && bis.scrapedAt > BIS_META.scrapedAt) {
+      showToast('Fresh BiS data was auto-scraped from wowtbc.gg — reload to view the latest items!');
+    }
+
+    btn.addEventListener('click', async () => {
+      if (btn.disabled) return;
+      const chosenPhase = select.value || 'pre-raid';
+      btn.disabled = true;
+      select.disabled = true;
+      label.textContent = 'Updating…';
+      showToast(`Scraping ${formatPhaseLabel(chosenPhase)} BiS lists from wowtbc.gg…`);
+
+      try {
+        const res = await fetch('/api/bis/update', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ phase: chosenPhase })
+        });
+        const data = await res.json();
+        if (!res.ok || !data.ok) {
+          throw new Error(data.error || `HTTP ${res.status}`);
+        }
+        showToast(
+          `Updated ${data.specCount} specs & ${data.itemCount} items (${formatPhaseLabel(data.phase)}). Reloading…`
+        );
+        setTimeout(() => window.location.reload(), 900);
+      } catch (err) {
+        showToast(`BiS update failed: ${err.message}`);
+        btn.disabled = false;
+        select.disabled = false;
+        label.textContent = 'Update BiS';
+      }
+    });
+  } catch {
+    // Static hosting mode — keep Update BiS controls hidden
+  }
+}
+
+// =========================================================
 // BOOTSTRAP
 // =========================================================
 function init() {
   renderPresetsSelect();
   loadInitialState();
   bindEvents();
+  initBisUpdater();
   initGuildView({
     showToast,
     onGuildBadgeUpdate: ({ memberCount, partyCount }) => {

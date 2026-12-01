@@ -18,11 +18,21 @@
           <div class="brand-crest" aria-hidden="true">⚔</div>
           <div class="brand-text">
             <h1>WoW Forever <span class="brand-accent">BiS Planner</span></h1>
-            <p class="brand-sub">Phase 1 Pre-Raid • All 28 Specs • Forever Enchants &amp; Group Loot Aggregator</p>
+            <p class="brand-sub" id="brandSubtitle">Phase 1 Pre-Raid • All 30 Specs • Forever Enchants &amp; Group Loot Aggregator</p>
           </div>
         </div>
 
         <div class="header-actions">
+          <div class="bis-update-wrap hidden" id="bisUpdateWrap">
+            <label for="bisPhaseSelect" class="sr-only">BiS Guide Phase</label>
+            <select id="bisPhaseSelect" class="select-control select-bis-phase" title="Select wowtbc.gg BiS list variant">
+              <option value="pre-raid">Pre-Raid</option>
+              <option value="pre-raid-realistic">Pre-Raid Realistic</option>
+            </select>
+            <button id="updateBisBtn" class="btn btn-secondary" title="Scrape latest BiS lists &amp; alternatives from wowtbc.gg">
+              <span aria-hidden="true">↻</span> <span id="updateBisLabel">Update BiS</span>
+            </button>
+          </div>
           <div class="preset-wrap">
             <label for="presetSelect" class="sr-only">Load Group Preset</label>
             <select id="presetSelect" class="select-control select-preset" title="Load a preset party or raid roster">
